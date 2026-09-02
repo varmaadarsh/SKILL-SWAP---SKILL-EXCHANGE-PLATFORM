@@ -1,21 +1,35 @@
-import nodemailer from "nodemailer"
+// ---------------------------------------------------------------------------
+// Transactional email via Brevo's HTTP API (https://api.brevo.com/v3/smtp/email)
+// ---------------------------------------------------------------------------
+// Replaces the old Nodemailer/SMTP transport. Most free-tier hosts (Render
+// included, since Sept 2025) block outbound traffic on SMTP ports
+// 25/465/587. Brevo's API is a plain HTTPS POST on port 443, which is never
+// blocked, and its free plan covers 300 emails/day with no card required.
+//
+// Uses Node's built-in global fetch (Node 18+), no extra dependency needed.
+// ---------------------------------------------------------------------------
 
-// Reusable SMTP transporter, configured from environment variables.
-// Create it lazily so dotenv has already loaded before we build the transport.
-let transporter
-const getTransporter = () => {
-  if (!transporter) {
-    transporter = nodemailer.createTransport({
-      host: process.env.EMAIL_HOST,
-      port: Number(process.env.EMAIL_PORT) || 587,
-      secure: process.env.EMAIL_SECURE === "true",
-      auth: {
-        user: process.env.EMAIL_USER,
-        pass: process.env.EMAIL_PASS,
-      },
-    })
+const BREVO_API_URL = "https://api.brevo.com/v3/smtp/email"
+
+// Parses "Name <email@example.com>" or a bare "email@example.com" into
+// { name, email } for Brevo's sender object.
+function parseFromAddress(raw) {
+  const fallback = { name: "SkillSwap", email: "noreply@skillswap.local" }
+  if (!raw) return fallback
+  const match = raw.match(/^\s*"?([^"<]*)"?\s*<([^>]+)>\s*$/)
+  if (match) {
+    const name = match[1].trim() || fallback.name
+    return { name, email: match[2].trim() }
   }
-  return transporter
+  return { name: fallback.name, email: raw.trim() }
+}
+
+function logToConsole(to, subject, html) {
+  console.warn(`To: ${to}`)
+  console.warn(`Subject: ${subject}`)
+  console.warn("--- HTML CONTENT START ---")
+  console.warn(html)
+  console.warn("--- HTML CONTENT END ---")
 }
 
 /**
@@ -26,23 +40,57 @@ const getTransporter = () => {
  * @param {{ method?: "REQUEST"|"CANCEL", content: string }} [options.icalEvent]
  */
 const sendEmail = async ({ to, subject, html, icalEvent }) => {
-  const from = process.env.EMAIL_FROM || process.env.EMAIL_USER || "noreply@skillswap.local"
-  const transport = getTransporter()
-  const mailOptions = { from, to, subject, html }
-  if (icalEvent?.content) {
-    mailOptions.icalEvent = {
-      method: icalEvent.method || "REQUEST",
-      content: icalEvent.content,
-    }
+  const apiKey = process.env.BREVO_API_KEY
+  const sender = parseFromAddress(process.env.EMAIL_FROM || process.env.EMAIL_USER)
+
+  const payload = {
+    sender,
+    to: [{ email: to }],
+    subject,
+    htmlContent: html,
   }
+
+  // Calendar invites (session-scheduled emails) go through as a .ics
+  // attachment instead of Nodemailer's multipart method=REQUEST trick.
+  // Most calendar clients (Gmail included) still offer an "Add to
+  // calendar" action from an attached .ics file.
+  if (icalEvent?.content) {
+    payload.attachment = [
+      {
+        content: Buffer.from(icalEvent.content).toString("base64"),
+        name: "invite.ics",
+      },
+    ]
+  }
+
+  if (!apiKey) {
+    console.warn("Warning: BREVO_API_KEY not set. Falling back to console output.")
+    logToConsole(to, subject, html)
+    if (process.env.NODE_ENV === "production") {
+      throw new Error("BREVO_API_KEY is not configured")
+    }
+    return
+  }
+
   try {
-    // Verify transporter connectivity first (fast check)
-    await transport.verify()
-    await transport.sendMail(mailOptions)
+    const response = await fetch(BREVO_API_URL, {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        "api-key": apiKey,
+      },
+      body: JSON.stringify(payload),
+    })
+
+    if (!response.ok) {
+      const errBody = await response.text().catch(() => "")
+      throw new Error(`Brevo API error ${response.status}: ${errBody}`)
+    }
+
     console.log(`Email sent to ${to} (${subject})`)
   } catch (err) {
-    // Log the underlying error for debugging in all environments
-    console.error("SMTP error details:", err)
+    console.error("Brevo email error:", err)
 
     if (process.env.NODE_ENV === "production") {
       // In production we want failures to surface so they can be retried/monitored
@@ -51,12 +99,8 @@ const sendEmail = async ({ to, subject, html, icalEvent }) => {
 
     // Fallback for development: log the email to console so the developer can
     // copy the verification/reset link manually.
-    console.warn("Warning: SMTP not reachable or email failed to send. Falling back to console output.")
-    console.warn(`To: ${to}`)
-    console.warn(`Subject: ${subject}`)
-    console.warn("--- HTML CONTENT START ---")
-    console.warn(html)
-    console.warn("--- HTML CONTENT END ---")
+    console.warn("Warning: Brevo send failed. Falling back to console output.")
+    logToConsole(to, subject, html)
   }
 }
 
