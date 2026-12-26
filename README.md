@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Skill Swap
 
 **Learn Something New. Share What You Know.**
@@ -498,3 +499,7 @@ If `origin` already exists, check it with `git remote -v` and just run `git push
 - `errorMiddleware.js` hides stack traces when `NODE_ENV=production`.
 - Auth, AI problem generation, and code execution routes are rate-limited (`middleware/rateLimit.js`).
 - Hidden test cases and reference solutions are stripped server-side and never sent to learner browsers.
+=======
+# SKILL-SWAP---SKILL-EXCHANGE-PLATFORM
+SkillSwap is a skill exchange platform connecting learners and mentors, with role-based access, real-time chat, live WebRTC classrooms and auto-graded coding assignments.
+>>>>>>> edbb61ffcff1a94700211474b064f89ddabfc535
