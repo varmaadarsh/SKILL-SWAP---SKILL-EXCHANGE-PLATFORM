@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from "react"
-import { useNavigate } from "react-router-dom"
+import { useNavigate, Link } from "react-router-dom"
+import { io } from "socket.io-client"
+import { Bell } from "lucide-react"
 import api from "../api/axios.js"
+import { useAuth } from "../context/AuthContext.jsx"
+import { useToast } from "./ui/ToastProvider.jsx"
 
 const timeAgo = (dateString) => {
   const seconds = Math.floor((Date.now() - new Date(dateString)) / 1000)
@@ -15,6 +19,7 @@ const timeAgo = (dateString) => {
 
 const typeIcon = {
   booking_request: "📨",
+  booking_accepted: "🤝",
   booking_confirmed: "✅",
   booking_declined: "🚫",
   booking_cancelled: "⚠️",
@@ -24,12 +29,26 @@ const typeIcon = {
   task_reviewed: "📝",
   task_comment: "💬",
   peer_review_outcome: "🏅",
+  class_scheduled: "📅",
+  class_started: "🔴",
+  class_ended: "🏁",
+  class_rescheduled: "🔄",
+  class_cancelled: "❌",
+  assignment_created: "📝",
+  assignment_submitted: "📤",
+  assignment_evaluated: "⭐",
+  chat_message: "💬",
+  certificate_issued: "🏆",
+  review_received: "💬",
+  verification_update: "🛡️",
+  course_update: "📚",
+  announcement: "📢",
+  report_update: "⚖️",
 }
 
-// Bell icon in the Navbar. Polls every 30s rather than a live socket push -
-// notifications aren't time-critical the way an active session is, and this
-// keeps the real-time layer scoped to just the live session rooms.
 const NotificationBell = () => {
+  const { user } = useAuth()
+  const toast = useToast()
   const [notifications, setNotifications] = useState([])
   const [unreadCount, setUnreadCount] = useState(0)
   const [open, setOpen] = useState(false)
@@ -39,8 +58,8 @@ const NotificationBell = () => {
   const fetchNotifications = async () => {
     try {
       const { data } = await api.get("/notifications")
-      setNotifications(data.notifications)
-      setUnreadCount(data.unreadCount)
+      setNotifications(data.notifications || [])
+      setUnreadCount(data.unreadCount || 0)
     } catch {
       // Silent - a failed notification fetch shouldn't disrupt the rest of the app
     }
@@ -48,9 +67,36 @@ const NotificationBell = () => {
 
   useEffect(() => {
     fetchNotifications()
-    const interval = setInterval(fetchNotifications, 30000)
-    return () => clearInterval(interval)
-  }, [])
+    const interval = setInterval(fetchNotifications, 60000)
+
+    const token = localStorage.getItem("skillswap_token")
+    let notifSocket = null
+    if (token) {
+      const apiBase = import.meta.env.VITE_API_URL || "http://localhost:5000/api"
+      const socketBase = apiBase.replace(/\/api\/?$/, "")
+      notifSocket = io(socketBase, {
+        auth: { token },
+        transports: ["websocket", "polling"],
+      })
+      notifSocket.on("notification:new", (item) => {
+        if (!item) return
+        setNotifications((prev) => [item, ...prev].slice(0, 30))
+        setUnreadCount((c) => c + 1)
+        if (item.type === "chat_message" || item.type === "class_started") {
+          toast.info(item.title || "New notification")
+        }
+      })
+    }
+
+    return () => {
+      clearInterval(interval)
+      if (notifSocket) {
+        notifSocket.removeAllListeners()
+        notifSocket.disconnect()
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id])
 
   useEffect(() => {
     const handleClickOutside = (e) => {
@@ -86,24 +132,26 @@ const NotificationBell = () => {
     }
   }
 
+  const viewAllPath = user?.role === "mentor" ? "/mentor/notifications" : user?.role === "admin" ? "/admin" : "/learner/notifications"
+
   return (
     <div className="relative" ref={dropdownRef}>
       <button
         onClick={handleOpen}
-        className="relative font-body text-sm text-ink hover:text-coral transition-colors"
+        className="relative p-1 text-ink hover:text-coral transition-colors flex items-center"
         aria-label="Notifications"
       >
-        🔔
+        <Bell className="w-5 h-5" />
         {unreadCount > 0 && (
-          <span className="absolute -top-1.5 -right-2 bg-coral text-white text-[10px] font-mono font-semibold rounded-full min-w-[16px] h-4 px-1 flex items-center justify-center">
+          <span className="absolute -top-0.5 -right-1 bg-coral text-white text-[10px] font-mono font-semibold rounded-full min-w-[16px] h-4 px-1 flex items-center justify-center">
             {unreadCount > 9 ? "9+" : unreadCount}
           </span>
         )}
       </button>
 
       {open && (
-        <div className="absolute right-0 mt-3 w-80 bg-white border border-paper-dim rounded-2xl shadow-lg z-20 max-h-96 overflow-y-auto">
-          <div className="flex items-center justify-between px-4 py-3 border-b border-paper-dim">
+        <div className="absolute right-0 mt-3 w-80 bg-white border border-paper-dim rounded-2xl shadow-lg z-40 max-h-[420px] flex flex-col overflow-hidden">
+          <div className="flex items-center justify-between px-4 py-3 border-b border-paper-dim shrink-0">
             <p className="font-display text-sm text-ink">Notifications</p>
             {unreadCount > 0 && (
               <button
@@ -115,32 +163,55 @@ const NotificationBell = () => {
             )}
           </div>
 
-          {notifications.length === 0 ? (
-            <p className="font-body text-sm text-moss/70 italic px-4 py-6 text-center">
-              Nothing yet
-            </p>
-          ) : (
-            <div>
-              {notifications.map((n) => (
-                <button
+          <div className="overflow-y-auto flex-1">
+            {notifications.length === 0 ? (
+              <p className="font-body text-sm text-moss/70 italic px-4 py-6 text-center">
+                Nothing yet
+              </p>
+            ) : (
+              notifications.slice(0, 12).map((n) => (
+                <div
                   key={n._id}
                   onClick={() => handleNotificationClick(n)}
-                  className={`w-full text-left px-4 py-3 border-b border-paper-dim last:border-b-0 hover:bg-paper transition-colors
-                    ${!n.read ? "bg-coral/5" : ""}`}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => { if (e.key === "Enter") handleNotificationClick(n) }}
+                  className={`w-full text-left px-4 py-3 border-b border-paper-dim last:border-b-0 hover:bg-paper transition-colors cursor-pointer ${
+                    !n.read ? "bg-coral/5" : ""
+                  }`}
                 >
                   <div className="flex items-start gap-2">
                     <span className="text-sm shrink-0">{typeIcon[n.type] || "🔔"}</span>
                     <div className="flex-1 min-w-0">
                       <p className="font-body text-sm text-ink font-medium">{n.title}</p>
-                      {n.message && <p className="font-body text-xs text-moss mt-0.5">{n.message}</p>}
-                      <p className="font-mono text-[10px] text-moss/60 mt-1">{timeAgo(n.createdAt)}</p>
+                      {n.message && <p className="font-body text-xs text-moss mt-0.5 line-clamp-2">{n.message}</p>}
+                      <div className="flex items-center justify-between gap-2 mt-1.5">
+                        <p className="font-mono text-[10px] text-moss/60">{timeAgo(n.createdAt)}</p>
+                        {n.type === "class_started" && n.link && (
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); handleNotificationClick(n) }}
+                            className="px-3 py-1 rounded-lg bg-coral hover:bg-coral-dim text-white text-[11px] font-semibold"
+                          >
+                            Join
+                          </button>
+                        )}
+                      </div>
                     </div>
                     {!n.read && <span className="w-2 h-2 rounded-full bg-coral shrink-0 mt-1" />}
                   </div>
-                </button>
-              ))}
-            </div>
-          )}
+                </div>
+              ))
+            )}
+          </div>
+
+          <Link
+            to={viewAllPath}
+            onClick={() => setOpen(false)}
+            className="block text-center py-2.5 border-t border-paper-dim text-xs font-body font-medium text-deep hover:bg-paper shrink-0"
+          >
+            View all notifications
+          </Link>
         </div>
       )}
     </div>

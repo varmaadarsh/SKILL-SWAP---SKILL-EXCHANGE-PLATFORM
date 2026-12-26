@@ -36,10 +36,8 @@ const QUESTION_TEMPLATES = [
       { input: "[[100,200,300,400], 700]", expectedOutput: "[2,3]" },
     ],
     starterCodes: [
-      { language: "javascript", code: `function solve([nums, target]) {\n  // Return indices of two numbers that add up to target\n  const map = new Map();\n  for (let i = 0; i < nums.length; i++) {\n    const diff = target - nums[i];\n    if (map.has(diff)) return [map.get(diff), i];\n    map.set(nums[i], i);\n  }\n  return [];\n}\n` },
-      { language: "python", code: `def solve(data):\n    nums, target = data\n    seen = {}\n    for i, num in enumerate(nums):\n        diff = target - num\n        if diff in seen:\n            return [seen[diff], i]\n        seen[num] = i\n    return []\n` },
-      { language: "cpp", code: `#include <bits/stdc++.h>\nusing namespace std;\n\n// Write solve function taking vector<int> & target\n` },
-      { language: "java", code: `import java.util.*;\n\nclass Solution {\n    public int[] twoSum(int[] nums, int target) {\n        // Your code here\n        return new int[]{};\n    }\n}\n` },
+      { language: "javascript", code: `function solve([nums, target]) {\n  // Return indices of two numbers that add up to target\n  return [];\n}\n` },
+      { language: "python", code: `def solve(data):\n    nums, target = data\n    # Return indices of two numbers that add up to target\n    return []\n` },
     ],
   },
   {
@@ -63,10 +61,8 @@ const QUESTION_TEMPLATES = [
       { input: "\"))\"", expectedOutput: "false" },
     ],
     starterCodes: [
-      { language: "javascript", code: `function solve(s) {\n  const stack = [];\n  const pairs = { ')': '(', '}': '{', ']': '[' };\n  for (const char of s) {\n    if (char === '(' || char === '{' || char === '[') {\n      stack.push(char);\n    } else if (stack.pop() !== pairs[char]) {\n      return false;\n    }\n  }\n  return stack.length === 0;\n}\n` },
-      { language: "python", code: `def solve(s):\n    stack = []\n    mapping = {")": "(", "}": "{", "]": "["}\n    for char in s:\n        if char in mapping.values():\n            stack.append(char)\n        elif not stack or stack.pop() != mapping.get(char):\n            return False\n    return len(stack) == 0\n` },
-      { language: "cpp", code: `#include <bits/stdc++.h>\nusing namespace std;\n` },
-      { language: "java", code: `import java.util.*;\nclass Solution {\n    public boolean isValid(String s) {\n        return true;\n    }\n}\n` },
+      { language: "javascript", code: `function solve(s) {\n  // Return true if brackets are valid, false otherwise\n  return false;\n}\n` },
+      { language: "python", code: `def solve(s):\n    # Return True if brackets are valid, False otherwise\n    return False\n` },
     ],
   },
   {
@@ -90,10 +86,8 @@ const QUESTION_TEMPLATES = [
       { input: "[[1,2,3,4,5,6,7,8,9,10], 10]", expectedOutput: "9" },
     ],
     starterCodes: [
-      { language: "javascript", code: `function solve([nums, target]) {\n  let left = 0, right = nums.length - 1;\n  while (left <= right) {\n    const mid = Math.floor((left + right) / 2);\n    if (nums[mid] === target) return mid;\n    if (nums[mid] < target) left = mid + 1;\n    else right = mid - 1;\n  }\n  return -1;\n}\n` },
-      { language: "python", code: `def solve(data):\n    nums, target = data\n    left, right = 0, len(nums) - 1\n    while left <= right:\n        mid = (left + right) // 2\n        if nums[mid] == target:\n            return mid\n        elif nums[mid] < target:\n            left = mid + 1\n        else:\n            right = mid - 1\n    return -1\n` },
-      { language: "cpp", code: `#include <vector>\nusing namespace std;\n` },
-      { language: "java", code: `class Solution {\n    public int search(int[] nums, int target) {\n        return -1;\n    }\n}\n` },
+      { language: "javascript", code: `function solve([nums, target]) {\n  // Return index of target in sorted nums, or -1\n  return -1;\n}\n` },
+      { language: "python", code: `def solve(data):\n    nums, target = data\n    # Return index of target in sorted nums, or -1\n    return -1\n` },
     ],
   },
   {
@@ -117,10 +111,8 @@ const QUESTION_TEMPLATES = [
       { input: "20", expectedOutput: "6765" },
     ],
     starterCodes: [
-      { language: "javascript", code: `function solve(n) {\n  if (n <= 0) return 0;\n  if (n === 1) return 1;\n  let a = 0, b = 1;\n  for (let i = 2; i <= n; i++) {\n    const temp = a + b;\n    a = b;\n    b = temp;\n  }\n  return b;\n}\n` },
-      { language: "python", code: `def solve(n):\n    if n <= 0: return 0\n    if n == 1: return 1\n    a, b = 0, 1\n    for _ in range(2, n + 1):\n        a, b = b, a + b\n    return b\n` },
-      { language: "cpp", code: `int solve(int n) {\n    return n;\n}\n` },
-      { language: "java", code: `class Solution {\n    public int fib(int n) {\n        return n;\n    }\n}\n` },
+      { language: "javascript", code: `function solve(n) {\n  // Return the nth Fibonacci number\n  return 0;\n}\n` },
+      { language: "python", code: `def solve(n):\n    # Return the nth Fibonacci number\n    return 0\n` },
     ],
   },
   {
@@ -143,10 +135,8 @@ const QUESTION_TEMPLATES = [
       { input: "\"EPIC CODE\"", expectedOutput: "\"CODE EPIC\"" },
     ],
     starterCodes: [
-      { language: "javascript", code: `function solve(s) {\n  return s.trim().split(/\\s+/).reverse().join(" ");\n}\n` },
-      { language: "python", code: `def solve(s):\n    return " ".join(s.strip().split()[::-1])\n` },
-      { language: "cpp", code: `string solve(string s) { return s; }\n` },
-      { language: "java", code: `class Solution { public String reverseWords(String s) { return s; } }\n` },
+      { language: "javascript", code: `function solve(s) {\n  // Reverse the order of words in s\n  return "";\n}\n` },
+      { language: "python", code: `def solve(s):\n    # Reverse the order of words in s\n    return ""\n` },
     ],
   },
   {
@@ -170,10 +160,8 @@ const QUESTION_TEMPLATES = [
       { input: "10", expectedOutput: "89" },
     ],
     starterCodes: [
-      { language: "javascript", code: `function solve(n) {\n  if (n <= 2) return n;\n  let first = 1, second = 2;\n  for (let i = 3; i <= n; i++) {\n    const third = first + second;\n    first = second;\n    second = third;\n  }\n  return second;\n}\n` },
-      { language: "python", code: `def solve(n):\n    if n <= 2: return n\n    first, second = 1, 2\n    for _ in range(3, n + 1):\n        first, second = second, first + second\n    return second\n` },
-      { language: "cpp", code: `int climbStairs(int n) { return n; }\n` },
-      { language: "java", code: `class Solution { public int climbStairs(int n) { return n; } }\n` },
+      { language: "javascript", code: `function solve(n) {\n  // Return number of distinct ways to climb n stairs\n  return 0;\n}\n` },
+      { language: "python", code: `def solve(n):\n    # Return number of distinct ways to climb n stairs\n    return 0\n` },
     ],
   },
 ]

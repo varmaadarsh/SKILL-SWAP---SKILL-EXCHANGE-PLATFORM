@@ -8,6 +8,7 @@ const LearnerProfile = () => {
   const { id } = useParams()
   const [learner, setLearner] = useState(null)
   const [learnSkills, setLearnSkills] = useState([])
+  const [ratingStats, setRatingStats] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
 
@@ -17,6 +18,7 @@ const LearnerProfile = () => {
       .then(({ data }) => {
         setLearner(data.user)
         setLearnSkills(data.learnSkills || [])
+        setRatingStats(data.ratingStats || null)
       })
       .catch((err) => setError(err.response?.data?.message || "Could not load learner profile"))
       .finally(() => setLoading(false))
@@ -48,12 +50,59 @@ const LearnerProfile = () => {
                   <span className="font-mono text-[11px] text-emerald-700">✓ verified</span>
                 )}
               </div>
-              {learner.location && <p className="font-body text-sm text-moss mb-2">{learner.location}</p>}
+              {learner.location && (
+                <p className="font-body text-sm text-moss mb-2">
+                  {learner.location}{learner.timezone ? ` · ${learner.timezone}` : ""}
+                </p>
+              )}
+              {!learner.location && learner.timezone && (
+                <p className="font-body text-sm text-moss mb-2">{learner.timezone}</p>
+              )}
+              {ratingStats?.totalRatings > 0 && (
+                <p className="font-mono text-xs text-amber-700 mb-2">
+                  ★ {ratingStats.averageRating} ({ratingStats.totalRatings}{" "}
+                  {ratingStats.totalRatings === 1 ? "review" : "reviews"})
+                </p>
+              )}
               <p className="font-body text-ink">
                 {learner.bio || <span className="text-moss/60 italic">This learner hasn't added a bio yet.</span>}
               </p>
+              {(learner.skillsAttained || learner.experience || learner.achievements) && (
+                <div className="mt-4 pt-4 border-t border-paper-dim space-y-2 text-sm font-body">
+                  {learner.skillsAttained && (
+                    <p><span className="font-mono text-xs uppercase text-moss mr-2">Skills:</span>{learner.skillsAttained}</p>
+                  )}
+                  {learner.experience && (
+                    <p><span className="font-mono text-xs uppercase text-moss mr-2">Experience:</span>{learner.experience}</p>
+                  )}
+                  {learner.achievements && (
+                    <p><span className="font-mono text-xs uppercase text-moss mr-2">Achievements:</span>{learner.achievements}</p>
+                  )}
+                </div>
+              )}
             </div>
           </div>
+
+          {ratingStats?.reviews?.length > 0 && (
+            <div className="mb-8">
+              <h2 className="font-display text-xl text-ink mb-4">Session reviews</h2>
+              <div className="space-y-3">
+                {ratingStats.reviews.map((r, i) => (
+                  <div key={i} className="bg-white border border-paper-dim rounded-xl p-4">
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <p className="font-body text-sm font-semibold text-ink">
+                        {r.from?.username || "Member"}{r.skillTitle ? ` · ${r.skillTitle}` : ""}
+                      </p>
+                      <span className="font-mono text-xs text-amber-700">
+                        {"★".repeat(r.rating)}{"☆".repeat(Math.max(0, 5 - r.rating))}
+                      </span>
+                    </div>
+                    {r.comment && <p className="font-body text-sm text-moss">{r.comment}</p>}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           <h2 className="font-display text-xl text-ink mb-4">Skills they want to learn</h2>
           {learnSkills.length === 0 ? (

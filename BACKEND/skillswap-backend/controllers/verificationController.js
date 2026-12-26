@@ -3,6 +3,7 @@ import { runTests } from "../utils/codeSandbox.js"
 import notify from "../utils/notify.js"
 import { decideCodingTestOutcome, LEVELS } from "../utils/verificationOutcome.js"
 import { generateMCQs } from "../utils/mcqGenerator.js"
+import { isSafeHttpUrl } from "../utils/validators.js"
 import {
   getPublicTest,
   getProblemTestCases,
@@ -58,6 +59,13 @@ export const setSkillType = async (req, res, next) => {
     }
 
     const skill = await loadOwnedSkill(req, res)
+    const now = new Date()
+    if (skill.cooldownUntil && skill.cooldownUntil > now) {
+      raise(res, 429, "You're on a cooldown after your last attempt. You can't reset your verification path yet.")
+    }
+    if (skill.skillType === skillType) {
+      return res.status(200).json({ success: true, skill })
+    }
 
     skill.skillType = skillType
     skill.verificationStatus = "unverified"
@@ -65,7 +73,7 @@ export const setSkillType = async (req, res, next) => {
     skill.cooldownUntil = null
     skill.codeTest = { lastScore: null, lastLevel: null, lastPassed: null, startedAt: null, attempts: [] }
     skill.proof = { type: null, url: "", submittedAt: null }
-    skill.quiz = { score: null, passed: null, submittedAt: null }
+    skill.quiz = { score: null, passed: null, submittedAt: null, questions: [] }
     skill.peerReviews = []
     await skill.save()
 
@@ -179,7 +187,7 @@ export const runSampleForCodingTest = async (req, res, next) => {
     }
 
     const samples = getSampleTestCases(skill.level, problemId)
-    const outcome = await runTests(code, samples, { timeoutMs: 3000 })
+    const outcome = await runTests(code, samples, { timeoutMs: 3000, mode: "function" })
 
     res.status(200).json({ success: true, ...outcome })
   } catch (error) {
@@ -236,7 +244,7 @@ export const submitCodingTest = async (req, res, next) => {
       }
       const outcome = expired
         ? { fatalError: "Time expired before this problem was graded" }
-        : await runTests(entry.code, testCases, { timeoutMs: 5000 })
+        : await runTests(entry.code, testCases, { timeoutMs: 5000, mode: "function" })
 
       totalCases += testCases.length
       if (outcome.fatalError) {
@@ -334,6 +342,9 @@ export const submitProof = async (req, res, next) => {
     if (!proofUrl || !proofUrl.trim()) {
       raise(res, 400, "A proof URL is required")
     }
+    if (!isSafeHttpUrl(proofUrl)) {
+      raise(res, 400, "Proof URL must be a valid http:// or https:// link")
+    }
 
     const skill = await loadOwnedSkill(req, res)
     if (skill.skillType !== "non-technical") {
@@ -382,6 +393,9 @@ export const getKnowledgeQuiz = async (req, res, next) => {
     if (skill.skillType !== "non-technical") {
       raise(res, 400, "This skill isn't on the non-technical path")
     }
+    if (!skill.proof?.url) {
+      raise(res, 400, "Please submit proof of work before taking the knowledge check")
+    }
     const now = new Date()
     if (skill.cooldownUntil && skill.cooldownUntil > now) {
       raise(res, 429, "You're on a cooldown after your last attempt. Try again in a bit.")
@@ -424,6 +438,9 @@ export const submitKnowledgeQuiz = async (req, res, next) => {
     const skill = await loadOwnedSkill(req, res)
     if (skill.skillType !== "non-technical") {
       raise(res, 400, "This skill isn't on the non-technical path")
+    }
+    if (!skill.proof?.url) {
+      raise(res, 400, "Please submit proof of work before taking the knowledge check")
     }
     const now = new Date()
     if (skill.cooldownUntil && skill.cooldownUntil > now) {

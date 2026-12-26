@@ -7,6 +7,7 @@ import { runTests } from "../utils/codeSandbox.js"
 import { generateQuestions } from "../utils/aiQuestionGenerator.js"
 import { saveUploadedFile } from "../config/storage.js"
 import notify from "../utils/notify.js"
+import { isSafeHttpUrl, escapeRegex } from "../utils/validators.js"
 
 const raise = (res, status, message) => {
   res.status(status)
@@ -24,12 +25,14 @@ export const getLearnersForSkill = async (req, res, next) => {
       raise(res, 403, "You can only assign tasks for skills you teach")
     }
 
+    const safeTitle = escapeRegex(skill.title)
+    const safeCategory = escapeRegex(skill.category)
     const learnWants = await Skill.find({
       type: "learn",
       user: { $ne: req.user._id },
       $or: [
-        { title: new RegExp(`^${skill.title}$`, "i") },
-        { category: new RegExp(`^${skill.category}$`, "i") },
+        { title: new RegExp(`^${safeTitle}$`, "i") },
+        { category: new RegExp(`^${safeCategory}$`, "i") },
       ],
     }).populate("user", "username avatar")
 
@@ -208,6 +211,15 @@ export const updateTask = async (req, res, next) => {
       raise(res, 403, "Only the task's mentor can edit it")
     }
 
+    if (task.taskType === "code" && req.body.testCases !== undefined) {
+      if (!Array.isArray(req.body.testCases) || req.body.testCases.length === 0) {
+        raise(res, 400, "Code tasks need at least one test case")
+      }
+      if (!req.body.testCases.some((tc) => tc.isSample)) {
+        raise(res, 400, "At least one test case must be marked as a visible sample")
+      }
+    }
+
     const allowed = [
       "title","instructions","difficulty","tags","level",
       "starterCode","starterCodes","testCases","supportedLanguages",
@@ -369,6 +381,12 @@ export const runSampleForTask = async (req, res, next) => {
     if (task.taskType !== "code") raise(res, 400, "This task isn't a code task")
 
     const { code, language = "javascript", customInput } = req.body
+    const supported = task.supportedLanguages?.length
+      ? task.supportedLanguages
+      : ["javascript", "python", "cpp", "java"]
+    if (!supported.includes(language)) {
+      raise(res, 400, `Language "${language}" is not allowed for this task`)
+    }
 
     const samples = customInput
       // If the learner provided a custom input, run just that
@@ -398,12 +416,19 @@ export const submitTask = async (req, res, next) => {
   try {
     const { task, isLearner } = await loadTaskForParticipant(req, res)
     if (!isLearner) raise(res, 403, "Only the assigned learner can submit this task")
+    if (task.status === "approved") raise(res, 400, "This task has already been approved")
 
     let submissionDoc
 
     if (task.taskType === "code") {
       const { code, language = "javascript" } = req.body
       if (!code || !code.trim()) raise(res, 400, "Code is required")
+      const supported = task.supportedLanguages?.length
+        ? task.supportedLanguages
+        : ["javascript", "python", "cpp", "java"]
+      if (!supported.includes(language)) {
+        raise(res, 400, `Language "${language}" is not allowed for this task`)
+      }
 
       // Count previous attempts for this learner on this task
       const prevCount = await PracticeSubmission.countDocuments({ task: task._id, learner: req.user._id })
@@ -487,6 +512,9 @@ export const submitTask = async (req, res, next) => {
     } else {
       const { proofUrl } = req.body
       if (!proofUrl || !proofUrl.trim()) raise(res, 400, "A proof URL is required")
+      if (!isSafeHttpUrl(proofUrl, { allowRelativeUploads: true })) {
+        raise(res, 400, "Proof URL must be a valid http:// or https:// link")
+      }
 
       submissionDoc = await PracticeSubmission.create({
         task:    task._id,

@@ -167,7 +167,7 @@ async function selfValidate(candidates) {
 
     let outcome
     try {
-      outcome = await runTests(candidate.referenceSolution, allCases, { timeoutMs: 5000 })
+      outcome = await runTests(candidate.referenceSolution, allCases, { timeoutMs: 5000, mode: "function" })
     } catch {
       continue
     }

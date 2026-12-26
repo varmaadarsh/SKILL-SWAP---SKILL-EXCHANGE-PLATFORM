@@ -15,8 +15,12 @@ import {
   // submitPeerReview,
 } from "../controllers/verificationController.js"
 import { protect } from "../middleware/authMiddleware.js"
+import { createRateLimiter } from "../middleware/rateLimit.js"
 
 const router = express.Router()
+
+const execLimiter = createRateLimiter({ windowMs: 60 * 1000, max: 20, message: "Too many code runs. Please wait a moment." })
+const aiLimiter = createRateLimiter({ windowMs: 60 * 1000, max: 10, message: "Too many quiz generation requests. Please wait a moment." })
 
 // All verification routes require login; ownership/eligibility is checked
 // inside each controller.
@@ -34,13 +38,13 @@ router.get("/:id/verification-meta", protect, getVerificationMeta)
 
 // Technical path: sandboxed coding test
 router.get("/:id/coding-test", protect, startCodingTest)
-router.post("/:id/coding-test/run-sample", protect, runSampleForCodingTest)
-router.post("/:id/coding-test/submit", protect, submitCodingTest)
+router.post("/:id/coding-test/run-sample", protect, execLimiter, runSampleForCodingTest)
+router.post("/:id/coding-test/submit", protect, execLimiter, submitCodingTest)
 
 // Non-technical path: proof + AI knowledge check (the check IS the
 // verification gate right now - see submitKnowledgeQuiz)
 router.post("/:id/proof", protect, submitProof)
-router.get("/:id/quiz", protect, getKnowledgeQuiz)
+router.get("/:id/quiz", protect, aiLimiter, getKnowledgeQuiz)
 router.post("/:id/quiz", protect, submitKnowledgeQuiz)
 // router.post("/:id/peer-review", protect, submitPeerReview)
 

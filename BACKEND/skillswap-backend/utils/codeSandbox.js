@@ -244,13 +244,81 @@ function runWithVm(code, testCases, timeoutMs) {
   return { results }
 }
 
+function normalizeComparableOutput(value, mode) {
+  const str = String(value ?? "").trim()
+  if (mode === "function") {
+    try {
+      return JSON.stringify(JSON.parse(str))
+    } catch {
+      return str
+    }
+  }
+  return str
+}
+
+function wrapCodeForFunctionMode(code, language) {
+  if (language === "javascript") {
+    return `${code}
+;(function () {
+  const fs = require("fs");
+  const raw = fs.readFileSync(0, "utf8").trim();
+  const input = raw ? JSON.parse(raw) : undefined;
+  if (typeof solve !== "function") {
+    console.error("Your code must define a function named solve(input)");
+    process.exit(1);
+  }
+  const output = solve(input);
+  process.stdout.write(JSON.stringify(output === undefined ? null : output));
+})();
+`
+  }
+  if (language === "python") {
+    return `${code}
+import json, sys
+
+if __name__ == "__main__":
+    raw = sys.stdin.read().strip()
+    data = json.loads(raw) if raw else None
+    if "solve" not in globals() or not callable(globals()["solve"]):
+        sys.stderr.write("Your code must define a function named solve(input)\\n")
+        sys.exit(1)
+    result = solve(data)
+    sys.stdout.write(json.dumps(result, separators=(",", ":")))
+`
+  }
+  return null
+}
+
+function recheckFunctionResults(outcome, testCases, mode) {
+  if (mode !== "function" || outcome.fatalError || !Array.isArray(outcome.results)) return outcome
+  let passedCount = 0
+  let overallVerdict = "Accepted"
+  const results = outcome.results.map((r, i) => {
+    if (r.verdict === "Accepted" || r.verdict === "Wrong Answer") {
+      const actualNorm = normalizeComparableOutput(r.actual, mode)
+      const expectedNorm = normalizeComparableOutput(testCases[i]?.expectedOutput, mode)
+      const passed = actualNorm === expectedNorm
+      if (passed) passedCount++
+      else if (overallVerdict === "Accepted") overallVerdict = "Wrong Answer"
+      return { ...r, actual: actualNorm, passed, verdict: passed ? "Accepted" : "Wrong Answer" }
+    }
+    if (overallVerdict === "Accepted") overallVerdict = r.verdict || "Runtime Error"
+    return r
+  })
+  return { ...outcome, results, overallVerdict, passedCount, totalCount: testCases.length }
+}
+
 // ---------------------------------------------------------------------------
 // runTests — public API
+//   mode: "stdio" (default) — code reads stdin and writes stdout directly.
+//   mode: "function"        — code defines solve(input) and returns JSON value
+//                             (currently supported for JavaScript & Python).
 // ---------------------------------------------------------------------------
 export async function runTests(code, testCases, {
   timeoutMs = DEFAULT_TIMEOUT_MS,
   language = "javascript",
   memLimitMb = 256,
+  mode = "stdio",
 } = {}) {
   if (!Array.isArray(testCases) || testCases.length === 0) {
     return { engine: "none", fatalError: "No test cases to run against" }
@@ -262,47 +330,86 @@ export async function runTests(code, testCases, {
     return { engine: "none", fatalError: `Code is too long (max ${MAX_CODE_LENGTH.toLocaleString()} characters)` }
   }
 
+  let execCode = code
+  if (mode === "function") {
+    const wrapped = wrapCodeForFunctionMode(code, language || "javascript")
+    if (!wrapped) {
+      return {
+        engine: "none",
+        fatalError: `Function-mode grading isn't supported for ${LANGUAGE_LABELS[language] || language}. Use JavaScript or Python.`,
+      }
+    }
+    execCode = wrapped
+  }
+
   // 1. Try Judge0 first if explicitly configured (self-hosted / RapidAPI —
   //    gives real timing + memory stats and no public rate limit)
   if (process.env.JUDGE0_API_URL) {
     try {
       const available = await isJudge0Available()
       if (available) {
-        return await runWithJudge0(code, testCases, language, timeoutMs, memLimitMb)
+        const res = await runWithJudge0(execCode, testCases, language, timeoutMs, memLimitMb)
+        return recheckFunctionResults(res, testCases, mode)
       }
     } catch (err) {
       console.warn("[codeSandbox] Judge0 failed, falling back:", err.message)
     }
   }
 
-  // 2. Piston — free, no signup/API key needed, so this is what actually
-  // compiles and runs every language by default. Public instance is
-  // rate-limited, so treat any failure as a fall-through, not fatal.
+  // 2. Piston — requires self-hosted instance (public emkc.org became
+  // whitelist-only on 2026-02-15) or a whitelisted API endpoint.
+  let pistonError = null
+  let pistonReachableEmpty = false
   try {
     const available = await isPistonAvailable()
     if (available) {
-      return await runWithPiston(code, testCases, language, timeoutMs)
+      const res = await runWithPiston(execCode, testCases, language, timeoutMs)
+      return recheckFunctionResults(res, testCases, mode)
+    } else if (process.env.PISTON_API_URL) {
+      pistonReachableEmpty = true
     }
   } catch (err) {
+    pistonError = err
     console.warn("[codeSandbox] Piston failed, falling back:", err.message)
   }
 
   // 3. Neither real compiler service is reachable — for anything but
-  // JavaScript there is nothing left that can actually run the code, so
-  // fail clearly instead of feeding it into the JS-only sandbox below
-  // (which previously misinterpreted, say, raw C++ as JavaScript and threw
-  // a confusing V8 parser error instead of a real compile result).
+  // JavaScript there is nothing left that can actually run the code safely.
   if (language && language !== "javascript") {
+    if (pistonError?.code === "PISTON_UNAUTHORIZED") {
+      return {
+        engine: "none",
+        fatalError:
+          `Cannot execute ${LANGUAGE_LABELS[language] || language}: the public Piston API ` +
+          `(emkc.org) is now whitelist-only (HTTP 401). Self-host Piston with Docker ` +
+          `(set PISTON_API_URL=http://localhost:2000/api/v2) or configure Judge0 ` +
+          `(JUDGE0_API_URL + JUDGE0_API_KEY) in BACKEND/skillswap-backend/.env.`,
+      }
+    }
+    if (pistonError) {
+      return {
+        engine: "none",
+        fatalError: `Cannot execute ${LANGUAGE_LABELS[language] || language}: ${pistonError.message}`,
+      }
+    }
+    if (pistonReachableEmpty) {
+      return {
+        engine: "none",
+        fatalError:
+          `Piston is configured at ${process.env.PISTON_API_URL}, but no runtime packages are installed for ${LANGUAGE_LABELS[language] || language} (or Piston is still starting). Install packages via POST ${process.env.PISTON_API_URL}/packages.`,
+      }
+    }
     return {
       engine: "none",
       fatalError:
         `${LANGUAGE_LABELS[language] || language} isn't available right now — both online ` +
-        `judge services (Judge0 and Piston) are unreachable. This is usually a temporary ` +
-        `network issue or the public Piston rate limit — please try again in a moment.`,
+        `judge services (Judge0 and Piston) are unreachable or unconfigured. ` +
+        `Self-host Piston with Docker (PISTON_API_URL=http://localhost:2000/api/v2) ` +
+        `or configure Judge0 (JUDGE0_API_URL + JUDGE0_API_KEY) in BACKEND/skillswap-backend/.env.`,
     }
   }
 
-  // 4. Docker (JS only)
+  // 4. Docker (JS only — expects solve(input))
   try {
     const outcome = await runWithDocker(code, testCases, timeoutMs)
     return { engine: "docker", ...outcome }

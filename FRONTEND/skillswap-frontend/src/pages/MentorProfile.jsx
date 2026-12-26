@@ -10,6 +10,7 @@ const MentorProfile = () => {
   const { id } = useParams()
   const [mentor, setMentor] = useState(null)
   const [skills, setSkills] = useState([])
+  const [ratingStats, setRatingStats] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
 
@@ -25,6 +26,7 @@ const MentorProfile = () => {
         ])
         if (!cancelled) {
           setMentor(userRes.data.user)
+          setRatingStats(userRes.data.ratingStats || null)
           setSkills(skillsRes.data.skills)
         }
       } catch (err) {
@@ -70,12 +72,59 @@ const MentorProfile = () => {
                   <span className="font-mono text-[11px] text-emerald-700">✓ verified</span>
                 )}
               </div>
-              {mentor.location && <p className="font-body text-sm text-moss mb-2">{mentor.location}</p>}
+              {mentor.location && (
+                <p className="font-body text-sm text-moss mb-2">
+                  {mentor.location}{mentor.timezone ? ` · ${mentor.timezone}` : ""}
+                </p>
+              )}
+              {!mentor.location && mentor.timezone && (
+                <p className="font-body text-sm text-moss mb-2">{mentor.timezone}</p>
+              )}
+              {ratingStats?.totalRatings > 0 && (
+                <p className="font-mono text-xs text-amber-700 mb-2">
+                  ★ {ratingStats.averageRating} ({ratingStats.totalRatings}{" "}
+                  {ratingStats.totalRatings === 1 ? "review" : "reviews"})
+                </p>
+              )}
               <p className="font-body text-ink">
                 {mentor.bio || <span className="text-moss/60 italic">This mentor hasn't added a bio yet.</span>}
               </p>
+              {(mentor.skillsAttained || mentor.experience || mentor.achievements) && (
+                <div className="mt-4 pt-4 border-t border-paper-dim space-y-2 text-sm font-body">
+                  {mentor.skillsAttained && (
+                    <p><span className="font-mono text-xs uppercase text-moss mr-2">Skills:</span>{mentor.skillsAttained}</p>
+                  )}
+                  {mentor.experience && (
+                    <p><span className="font-mono text-xs uppercase text-moss mr-2">Experience:</span>{mentor.experience}</p>
+                  )}
+                  {mentor.achievements && (
+                    <p><span className="font-mono text-xs uppercase text-moss mr-2">Achievements:</span>{mentor.achievements}</p>
+                  )}
+                </div>
+              )}
             </div>
           </div>
+
+          {ratingStats?.reviews?.length > 0 && (
+            <div className="mb-8">
+              <h2 className="font-display text-xl text-ink mb-4">Session reviews</h2>
+              <div className="space-y-3">
+                {ratingStats.reviews.map((r, i) => (
+                  <div key={i} className="bg-white border border-paper-dim rounded-xl p-4">
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <p className="font-body text-sm font-semibold text-ink">
+                        {r.from?.username || "Member"}{r.skillTitle ? ` · ${r.skillTitle}` : ""}
+                      </p>
+                      <span className="font-mono text-xs text-amber-700">
+                        {"★".repeat(r.rating)}{"☆".repeat(Math.max(0, 5 - r.rating))}
+                      </span>
+                    </div>
+                    {r.comment && <p className="font-body text-sm text-moss">{r.comment}</p>}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           <h2 className="font-display text-xl text-ink mb-4">Skills {mentor.username} teaches</h2>
 

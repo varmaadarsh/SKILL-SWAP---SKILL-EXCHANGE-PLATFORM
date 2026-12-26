@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react"
+import { useState, useEffect, useCallback, useRef } from "react"
 import Editor from "@monaco-editor/react"
 import api from "../../api/axios.js"
 
@@ -23,10 +23,16 @@ const LearnerAssessmentRunner = ({ assessmentId, onClose }) => {
   const [running, setRunning] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [runResult, setRunResult] = useState(null)
+  const [submitError, setSubmitError] = useState("")
   const [finalSubmission, setFinalSubmission] = useState(null)
 
   // Timer
-  const [timeLeft, setTimeLeft] = useState(0)
+  const [timeLeft, setTimeLeft] = useState(null)
+  const autoSubmittedRef = useRef(false)
+  const solutionsRef = useRef({})
+  useEffect(() => {
+    solutionsRef.current = solutions
+  }, [solutions])
 
   useEffect(() => {
     api.get(`/assessments/${assessmentId}`)
@@ -52,21 +58,47 @@ const LearnerAssessmentRunner = ({ assessmentId, onClose }) => {
       .finally(() => setLoading(false))
   }, [assessmentId])
 
-  // Countdown timer
+  const submitSolutions = useCallback(async (payloadSolutions) => {
+    if (!assessment) return
+    setSubmitting(true)
+    setSubmitError("")
+    try {
+      const { data } = await api.post(`/assessments/${assessment._id}/submit`, {
+        solutions: payloadSolutions,
+      })
+      setFinalSubmission(data.submission)
+    } catch (err) {
+      setSubmitError(err.response?.data?.message || "Failed to submit assessment")
+      autoSubmittedRef.current = false
+    } finally {
+      setSubmitting(false)
+    }
+  }, [assessment])
+
+  // Countdown timer with automatic submission at 00:00
   useEffect(() => {
-    if (timeLeft <= 0) return
-    const timer = setInterval(() => setTimeLeft((t) => Math.max(0, t - 1)), 1000)
+    if (timeLeft === null || finalSubmission) return
+    if (timeLeft <= 0) {
+      if (!autoSubmittedRef.current && assessment) {
+        autoSubmittedRef.current = true
+        submitSolutions(solutionsRef.current)
+      }
+      return
+    }
+    const timer = setInterval(() => setTimeLeft((t) => (t === null ? null : Math.max(0, t - 1))), 1000)
     return () => clearInterval(timer)
-  }, [timeLeft])
+  }, [timeLeft, finalSubmission, assessment, submitSolutions])
 
   const fmtTime = (seconds) => {
-    const m = Math.floor(seconds / 60)
-    const s = seconds % 60
+    const safe = Math.max(0, seconds || 0)
+    const m = Math.floor(safe / 60)
+    const s = safe % 60
     return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`
   }
 
   const currentQ = assessment?.questions?.[activeQuestionIdx]
   const currentSol = currentQ ? (solutions[currentQ._id] || { code: "", language }) : { code: "", language }
+  const activeLanguage = currentSol.language || language
 
   const handleCodeChange = (newCode) => {
     if (!currentQ) return
@@ -74,13 +106,13 @@ const LearnerAssessmentRunner = ({ assessmentId, onClose }) => {
       ...prev,
       [currentQ._id]: {
         code: newCode,
-        language,
+        language: activeLanguage,
       },
     }))
   }
 
   const handleLanguageChange = (newLang) => {
-    if (newLang === language) return
+    if (newLang === activeLanguage) return
     if (!currentQ) return
 
     const existingCode = currentSol.code.trim()
@@ -88,8 +120,8 @@ const LearnerAssessmentRunner = ({ assessmentId, onClose }) => {
     const newStarter = starterObj?.code || DEFAULT_STARTERS[newLang] || ""
 
     // Check if code was modified from previous starter
-    const prevStarterObj = (currentQ.starterCodes || []).find((s) => s.language === language)
-    const prevStarter = prevStarterObj?.code || DEFAULT_STARTERS[language] || ""
+    const prevStarterObj = (currentQ.starterCodes || []).find((s) => s.language === activeLanguage)
+    const prevStarter = prevStarterObj?.code || DEFAULT_STARTERS[activeLanguage] || ""
 
     if (existingCode && existingCode !== prevStarter.trim()) {
       const confirmChange = window.confirm("Changing language will replace your current code. Continue?")
@@ -115,7 +147,7 @@ const LearnerAssessmentRunner = ({ assessmentId, onClose }) => {
       const { data } = await api.post(`/assessments/${assessment._id}/run-sample`, {
         questionId: currentQ._id,
         code: currentSol.code,
-        language,
+        language: activeLanguage,
       })
       setRunResult(data)
     } catch (err) {
@@ -125,22 +157,12 @@ const LearnerAssessmentRunner = ({ assessmentId, onClose }) => {
     }
   }
 
-  // Submit Assessment against ALL hidden test cases via backend Judge0
+  // Submit Assessment against ALL hidden test cases via backend sandbox
   const handleSubmitAssessment = async () => {
     const confirmSubmit = window.confirm("Are you sure you want to submit your final assessment?")
     if (!confirmSubmit) return
-
-    setSubmitting(true)
-    try {
-      const { data } = await api.post(`/assessments/${assessment._id}/submit`, {
-        solutions,
-      })
-      setFinalSubmission(data.submission)
-    } catch (err) {
-      alert(err.response?.data?.message || "Failed to submit assessment")
-    } finally {
-      setSubmitting(false)
-    }
+    autoSubmittedRef.current = true
+    await submitSolutions(solutions)
   }
 
   if (loading) {
@@ -210,7 +232,11 @@ const LearnerAssessmentRunner = ({ assessmentId, onClose }) => {
           {assessment.questions.map((q, idx) => (
             <button
               key={q._id}
-              onClick={() => { setActiveQuestionIdx(idx); setRunResult(null); }}
+              onClick={() => {
+                setActiveQuestionIdx(idx)
+                setLanguage(solutions[q._id]?.language || assessment.allowedLanguages?.[0] || "javascript")
+                setRunResult(null)
+              }}
               className={`px-3 py-1 rounded text-xs font-mono transition-colors ${
                 activeQuestionIdx === idx
                   ? "bg-blue-600 text-white font-bold"
@@ -229,11 +255,11 @@ const LearnerAssessmentRunner = ({ assessmentId, onClose }) => {
           </span>
 
           <select
-            value={language}
+            value={activeLanguage}
             onChange={(e) => handleLanguageChange(e.target.value)}
             className="bg-[#3c3c3c] text-xs font-mono border border-white/10 rounded-lg px-3 py-1.5 text-gray-200 focus:outline-none"
           >
-            {(assessment.allowedLanguages || ["javascript", "python", "cpp", "java"]).map((lang) => (
+            {(assessment.allowedLanguages || ["javascript", "python"]).map((lang) => (
               <option key={lang} value={lang}>{lang.toUpperCase()}</option>
             ))}
           </select>
@@ -255,6 +281,13 @@ const LearnerAssessmentRunner = ({ assessmentId, onClose }) => {
           </button>
         </div>
       </div>
+
+      {submitError && (
+        <div className="px-5 py-2 bg-red-900/40 border-b border-red-500/30 text-red-300 text-xs flex items-center justify-between">
+          <span>⚠ {submitError}</span>
+          <button onClick={() => setSubmitError("")} className="text-red-300 hover:text-white">✕</button>
+        </div>
+      )}
 
       {/* ── MAIN TWO-PANEL CONTENT ── */}
       <div className="flex flex-1 min-h-0">
@@ -334,7 +367,7 @@ const LearnerAssessmentRunner = ({ assessmentId, onClose }) => {
           <div className="flex-1 min-h-0">
             <Editor
               height="100%"
-              language={language === "cpp" ? "cpp" : language}
+              language={activeLanguage === "cpp" ? "cpp" : activeLanguage}
               theme="vs-dark"
               value={currentSol.code}
               onChange={(val) => handleCodeChange(val ?? "")}

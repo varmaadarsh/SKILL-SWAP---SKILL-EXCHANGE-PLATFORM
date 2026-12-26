@@ -1,4 +1,3 @@
-import { useGoogleLogin } from "@react-oauth/google"
 import { useState } from "react"
 import api from "../api/axios.js"
 import { useAuth } from "../context/AuthContext.jsx"
@@ -11,7 +10,9 @@ import { useNavigate } from "react-router-dom"
 // that component's callback here instead of useGoogleLogin.
 import { GoogleLogin } from "@react-oauth/google"
 
-const GoogleAuthButton = ({ label = "Continue with Google" }) => {
+import { getRoleHome } from "../utils/roleHome.js"
+
+const GoogleAuthButton = ({ label = "Continue with Google", role }) => {
   const [error, setError] = useState("")
   const { login } = useAuth()
   const navigate = useNavigate()
@@ -21,11 +22,17 @@ const GoogleAuthButton = ({ label = "Continue with Google" }) => {
     try {
       const { data } = await api.post("/auth/google", {
         credential: credentialResponse.credential,
+        role,
       })
       login(data.token, data.user)
-      navigate("/dashboard")
+      navigate(getRoleHome(data.user.role))
     } catch (err) {
-      setError(err.response?.data?.message || "Google sign-in failed. Please try again.")
+      const resData = err.response?.data
+      if (!err.response) {
+        setError("Cannot reach the backend server for Google sign-in. Confirm the backend is running and CORS allows this origin.")
+      } else {
+        setError(resData?.message || "Google sign-in failed. Please try again.")
+      }
     }
   }
 

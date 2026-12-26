@@ -1,5 +1,6 @@
 import Booking from "../models/Booking.js"
 import Skill from "../models/Skill.js"
+import Availability from "../models/Availability.js"
 import notify from "../utils/notify.js"
 import { sendSessionScheduledEmails } from "../utils/sessionEmail.js"
 
@@ -226,6 +227,24 @@ export const scheduleBooking = async (req, res, next) => {
     if (!scheduledDate || !scheduledTime) {
       raise(res, 400, "scheduledDate and scheduledTime are required")
     }
+    if (!/^([01]\d|2[0-3]):([0-5]\d)$/.test(String(scheduledTime))) {
+      raise(res, 400, "scheduledTime must be in HH:MM 24-hour format")
+    }
+
+    const dateOnlyMatch = String(scheduledDate).match(/^(\d{4}-\d{2}-\d{2})/)
+    if (!dateOnlyMatch) {
+      raise(res, 400, "scheduledDate must be a valid YYYY-MM-DD date")
+    }
+    const normalizedDate = new Date(`${dateOnlyMatch[1]}T00:00:00.000Z`)
+    if (Number.isNaN(normalizedDate.getTime())) {
+      raise(res, 400, "scheduledDate must be a valid calendar date")
+    }
+
+    const todayUtc = new Date()
+    todayUtc.setUTCHours(0, 0, 0, 0)
+    if (normalizedDate.getTime() < todayUtc.getTime()) {
+      raise(res, 400, "Cannot schedule a session in the past")
+    }
 
     const booking = await Booking.findById(req.params.id)
     if (!booking) raise(res, 404, "Booking not found")
@@ -237,11 +256,21 @@ export const scheduleBooking = async (req, res, next) => {
       raise(res, 400, `This booking is ${booking.status} and isn't ready to be scheduled`)
     }
 
+    // Validate the chosen day-of-week & time falls inside the mentor's availability
+    const dayOfWeek = normalizedDate.getUTCDay()
+    const mentorSlots = await Availability.find({ mentor: booking.mentor, dayOfWeek })
+    const matchesAvailability = mentorSlots.some(
+      (slot) => scheduledTime >= slot.startTime && scheduledTime < slot.endTime
+    )
+    if (!matchesAvailability) {
+      raise(res, 400, "The selected date and time do not match this mentor's availability")
+    }
+
     // Prevent double-booking the mentor at the exact same date/time.
     const conflict = await Booking.findOne({
       _id: { $ne: booking._id },
       mentor: booking.mentor,
-      scheduledDate,
+      scheduledDate: normalizedDate,
       scheduledTime,
       status: "confirmed",
     })
@@ -249,10 +278,17 @@ export const scheduleBooking = async (req, res, next) => {
       raise(res, 409, "This mentor already has a confirmed session at that date and time")
     }
 
-    booking.scheduledDate = scheduledDate
+    booking.scheduledDate = normalizedDate
     booking.scheduledTime = scheduledTime
     booking.status = "confirmed"
-    await booking.save()
+    try {
+      await booking.save()
+    } catch (saveErr) {
+      if (saveErr.code === 11000) {
+        raise(res, 409, "This mentor already has a confirmed session at that date and time")
+      }
+      throw saveErr
+    }
 
     const populated = await booking.populate([
       { path: "learner", select: "username avatar email" },

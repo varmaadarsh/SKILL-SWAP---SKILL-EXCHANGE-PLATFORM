@@ -162,6 +162,64 @@ const skillSchema = new mongoose.Schema(
     proofUrl: { type: String, default: "", trim: true },
     proofType: { type: String, enum: ["video", "document", "quiz", null], default: null },
     quizScore: { type: Number, default: null },
+
+    // --- Master Spec: Full Per-Skill Mentor Verification Pipeline ---
+    certificate: {
+      url: { type: String, default: "", trim: true },
+      originalName: { type: String, default: "" },
+      mimeType: { type: String, default: "" },
+      fileSize: { type: Number, default: 0 },
+      storage: { type: String, enum: ["cloudinary", "local", null], default: null },
+      uploadedAt: { type: Date, default: null },
+    },
+    aiAnalysis: {
+      status: {
+        type: String,
+        enum: ["not_run", "processing", "verification_successful", "verification_failed", "manual_review_required"],
+        default: "not_run",
+      },
+      holderName: { type: String, default: "" },
+      certificateTitle: { type: String, default: "" },
+      issuingOrganization: { type: String, default: "" },
+      relevantSkill: { type: String, default: "" },
+      issueDate: { type: String, default: "" },
+      expiryDate: { type: String, default: "" },
+      readability: { type: String, default: "" },
+      inconsistencies: [{ type: String }],
+      confidence: { type: Number, default: null },
+      summary: { type: String, default: "" },
+      disclaimer: {
+        type: String,
+        default: "AI-assisted document analysis is NOT definitive proof of authenticity. Human admin review is required.",
+      },
+      provider: { type: String, default: "" },
+      analyzedAt: { type: Date, default: null },
+    },
+    demoVideo: {
+      url: { type: String, default: "", trim: true },
+      originalName: { type: String, default: "" },
+      mimeType: { type: String, default: "" },
+      fileSize: { type: Number, default: 0 },
+      storage: { type: String, enum: ["cloudinary", "local", null], default: null },
+      isPublic: { type: Boolean, default: false },
+      uploadedAt: { type: Date, default: null },
+    },
+    adminReviews: [
+      {
+        reviewer: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+        decision: { type: String, enum: ["approve", "reject", "needs_info"], required: true },
+        approvedLevel: { type: String, enum: ["beginner", "intermediate", "advanced", null], default: null },
+        comment: { type: String, default: "", trim: true, maxlength: 1000 },
+        reviewedAt: { type: Date, default: Date.now },
+      },
+    ],
+    approvalState: {
+      type: String,
+      enum: ["draft", "pending", "needs_info", "approved", "rejected"],
+      default: "draft",
+      index: true,
+    },
+    verificationSubmittedAt: { type: Date, default: null },
   },
   { timestamps: true }
 )

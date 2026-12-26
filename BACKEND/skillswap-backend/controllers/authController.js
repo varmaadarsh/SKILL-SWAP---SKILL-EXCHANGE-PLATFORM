@@ -7,7 +7,17 @@ import sendEmail, {
   resetPasswordEmailTemplate,
 } from "../utils/sendEmail.js"
 
-const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID)
+const getGoogleClientId = () => (process.env.GOOGLE_CLIENT_ID || "").trim()
+const googleClient = new OAuth2Client(getGoogleClientId() || undefined)
+
+// Public auth configuration so the frontend always matches the backend's
+// Google OAuth audience in both local and deployed environments.
+export const getAuthConfig = (req, res) => {
+  res.status(200).json({
+    success: true,
+    googleClientId: getGoogleClientId(),
+  })
+}
 
 // Helper: create a random token, return both the raw version (goes in the email link)
 // and its sha256 hash (what we actually store in the DB, so a leaked DB doesn't
@@ -27,12 +37,21 @@ const createRawAndHashedToken = () => {
 // ---------------------------------------------------------------------------
 export const sendVerification = async (req, res, next) => {
   try {
-    const { username, email } = req.body
+    const { username, fullName, email, role, acceptedTerms } = req.body
+    const displayName = (fullName || username || "").trim()
+    const rawUsername = (username || displayName.toLowerCase().replace(/[^a-z0-9_]/g, "_").slice(0, 26) || "").trim()
 
-    if (!username || !email) {
+    if (!displayName || !email) {
       res.status(400)
-      throw new Error("Username and email are required")
+      throw new Error("Full name and email are required")
     }
+    if (acceptedTerms === false) {
+      res.status(400)
+      throw new Error("You must accept the Terms and Conditions to create an account")
+    }
+
+    // Never allow self-registration as admin from the public endpoint
+    const safeRole = role === "mentor" ? "mentor" : "learner"
 
     let user = await User.findOne({ email: email.toLowerCase() })
 
@@ -44,15 +63,29 @@ export const sendVerification = async (req, res, next) => {
     const { rawToken, hashedToken } = createRawAndHashedToken()
     const expires = Date.now() + 15 * 60 * 1000 // 15 minutes
 
+    // Generate unique username when derived from fullName
+    let finalUsername = rawUsername.length >= 3 ? rawUsername : `${rawUsername || "user"}_${crypto.randomBytes(2).toString("hex")}`
+    if (!user) {
+      const existingUsername = await User.findOne({ username: finalUsername })
+      if (existingUsername) {
+        finalUsername = `${finalUsername.slice(0, 22)}_${crypto.randomBytes(3).toString("hex")}`
+      }
+    }
+
     if (user) {
       // Existing but unverified record (e.g. they abandoned signup last time) - update it
-      user.username = username
+      user.fullName = displayName
+      user.role = safeRole
+      if (acceptedTerms) user.acceptedTermsAt = new Date()
       user.emailVerificationToken = hashedToken
       user.emailVerificationExpires = expires
       await user.save({ validateBeforeSave: true })
     } else {
       user = await User.create({
-        username,
+        username: finalUsername,
+        fullName: displayName,
+        role: safeRole,
+        acceptedTermsAt: acceptedTerms ? new Date() : null,
         email: email.toLowerCase(),
         isVerified: false,
         emailVerificationToken: hashedToken,
@@ -65,7 +98,7 @@ export const sendVerification = async (req, res, next) => {
     await sendEmail({
       to: user.email,
       subject: "Verify your email for SkillSwap",
-      html: verificationEmailTemplate({ username: user.username, verifyUrl }),
+      html: verificationEmailTemplate({ username: user.fullName || user.username, verifyUrl }),
     })
 
     res.status(200).json({
@@ -172,15 +205,20 @@ export const verifyEmail = async (req, res, next) => {
       throw new Error("Verification link is invalid or has expired. Please request a new one.")
     }
 
+    const { rawToken: completionToken, hashedToken: hashedCompletionToken } = createRawAndHashedToken()
+
     user.isVerified = true
     user.emailVerificationToken = undefined
     user.emailVerificationExpires = undefined
+    user.signupCompletionToken = hashedCompletionToken
+    user.signupCompletionExpires = Date.now() + 15 * 60 * 1000 // 15 minutes
     await user.save()
 
     res.status(200).json({
       success: true,
       message: "Email verified successfully. You can now set your password.",
       email: user.email,
+      completionToken,
     })
   } catch (error) {
     next(error)
@@ -195,18 +233,21 @@ export const verifyEmail = async (req, res, next) => {
 // ---------------------------------------------------------------------------
 export const completeSignup = async (req, res, next) => {
   try {
-    const { email, password } = req.body
+    const { email, password, completionToken } = req.body
 
-    if (!email || !password) {
+    if (!email || !password || !completionToken) {
       res.status(400)
-      throw new Error("Email and password are required")
+      throw new Error("Email, password, and verification token are required")
     }
     if (password.length < 8) {
       res.status(400)
       throw new Error("Password must be at least 8 characters")
     }
 
-    const user = await User.findOne({ email: email.toLowerCase() })
+    const hashedToken = crypto.createHash("sha256").update(String(completionToken)).digest("hex")
+    const user = await User.findOne({ email: email.toLowerCase() }).select(
+      "+password +signupCompletionToken +signupCompletionExpires"
+    )
 
     if (!user) {
       res.status(404)
@@ -216,14 +257,30 @@ export const completeSignup = async (req, res, next) => {
       res.status(403)
       throw new Error("Please validate your email before completing signup.")
     }
+    if (user.password || user.googleId) {
+      res.status(409)
+      throw new Error("This account is already set up. Please log in instead.")
+    }
+    if (
+      !user.signupCompletionToken ||
+      !user.signupCompletionExpires ||
+      user.signupCompletionToken !== hashedToken ||
+      user.signupCompletionExpires.getTime() < Date.now()
+    ) {
+      res.status(403)
+      throw new Error("Signup verification session is invalid or has expired. Please verify your email again.")
+    }
 
     user.password = password
+    user.signupCompletionToken = undefined
+    user.signupCompletionExpires = undefined
+    user.acceptedTermsAt = user.acceptedTermsAt || new Date()
     await user.save()
 
     res.status(201).json({
       success: true,
       message: "Account created successfully",
-      token: generateToken(user._id),
+      token: generateToken(user._id, { tokenVersion: user.tokenVersion || 0 }),
       user: user.toSafeObject(),
     })
   } catch (error) {
@@ -239,7 +296,7 @@ export const login = async (req, res, next) => {
   try {
     // Accept either `email` or `username` (or a generic `identifier`) to allow
     // login via username OR email from the frontend.
-    const { email, username, identifier, password } = req.body
+    const { email, username, identifier, password, rememberMe = true } = req.body
 
     if ((!email && !username && !identifier) || !password) {
       return res.status(400).json({ success: false, message: "Identifier and password are required", field: "identifier" })
@@ -269,12 +326,21 @@ export const login = async (req, res, next) => {
       })
     }
 
+    if (user.accountStatus === "suspended") {
+      return res.status(403).json({
+        success: false,
+        code: "ACCOUNT_SUSPENDED",
+        message: "Your account has been suspended. Please contact support.",
+      })
+    }
+
     res.status(200).json({
       success: true,
-      token: generateToken(user._id),
+      token: generateToken(user._id, { tokenVersion: user.tokenVersion || 0, rememberMe: Boolean(rememberMe) }),
       user: user.toSafeObject(),
     })
   } catch (error) {
+    console.error("[auth/login] Login error:", error.message)
     next(error)
   }
 }
@@ -287,16 +353,46 @@ export const login = async (req, res, next) => {
 // ---------------------------------------------------------------------------
 export const googleAuth = async (req, res, next) => {
   try {
-    const { credential } = req.body
+    const { credential, role } = req.body
+    const safeRole = role === "mentor" ? "mentor" : "learner"
     if (!credential) {
       res.status(400)
       throw new Error("Missing Google credential")
     }
 
-    const ticket = await googleClient.verifyIdToken({
-      idToken: credential,
-      audience: process.env.GOOGLE_CLIENT_ID,
-    })
+    const audience = getGoogleClientId()
+    if (!audience) {
+      return res.status(503).json({
+        success: false,
+        code: "GOOGLE_NOT_CONFIGURED",
+        message: "Google sign-in is not configured on the server. Set GOOGLE_CLIENT_ID in backend .env.",
+      })
+    }
+
+    let ticket
+    try {
+      ticket = await googleClient.verifyIdToken({
+        idToken: credential,
+        audience,
+      })
+    } catch (verifyErr) {
+      const msg = String(verifyErr?.message || "")
+      if (msg.includes("Wrong recipient") || msg.includes("audience")) {
+        console.error("[auth/google] Audience mismatch:", msg)
+        return res.status(401).json({
+          success: false,
+          code: "GOOGLE_AUDIENCE_MISMATCH",
+          message:
+            "Google sign-in configuration mismatch: frontend VITE_GOOGLE_CLIENT_ID and backend GOOGLE_CLIENT_ID must be identical. Restart both servers after updating .env.",
+        })
+      }
+      console.error("[auth/google] Token verify failed:", msg)
+      return res.status(401).json({
+        success: false,
+        code: "GOOGLE_TOKEN_INVALID",
+        message: "Google sign-in token expired or could not be verified. Please try signing in again.",
+      })
+    }
     const payload = ticket.getPayload()
     const { sub: googleId, email, name, picture, email_verified } = payload
     const safeUsername = name && name.trim() ? name.trim() : email.split("@")[0]
@@ -336,10 +432,13 @@ export const googleAuth = async (req, res, next) => {
       try {
         user = await User.create({
           username: candidateUsername,
+          fullName: safeUsername,
+          role: safeRole,
           email: email.toLowerCase(),
           googleId,
           avatar: picture,
           isVerified: true,
+          acceptedTermsAt: new Date(),
         })
       } catch (createError) {
         // Fallback in case of a race between the check above and the create
@@ -348,10 +447,13 @@ export const googleAuth = async (req, res, next) => {
           const retryUsername = `${safeUsername}${crypto.randomBytes(4).toString("hex")}`
           user = await User.create({
             username: retryUsername,
+            fullName: safeUsername,
+            role: safeRole,
             email: email.toLowerCase(),
             googleId,
             avatar: picture,
             isVerified: true,
+            acceptedTermsAt: new Date(),
           })
         } else {
           throw createError
@@ -359,9 +461,17 @@ export const googleAuth = async (req, res, next) => {
       }
     }
 
+    if (user.accountStatus === "suspended") {
+      return res.status(403).json({
+        success: false,
+        code: "ACCOUNT_SUSPENDED",
+        message: "Your account has been suspended. Please contact support.",
+      })
+    }
+
     res.status(200).json({
       success: true,
-      token: generateToken(user._id),
+      token: generateToken(user._id, { tokenVersion: user.tokenVersion || 0 }),
       user: user.toSafeObject(),
     })
   } catch (error) {
@@ -439,12 +549,53 @@ export const resetPassword = async (req, res, next) => {
     user.password = password
     user.resetPasswordToken = undefined
     user.resetPasswordExpires = undefined
+    user.tokenVersion = (user.tokenVersion || 0) + 1
     await user.save()
 
     res.status(200).json({
       success: true,
       message: "Password reset successfully. You can now log in.",
-      token: generateToken(user._id),
+      token: generateToken(user._id, { tokenVersion: user.tokenVersion }),
+      user: user.toSafeObject(),
+    })
+  } catch (error) {
+    next(error)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// @route   PUT /api/auth/change-password
+// @access  Private
+// ---------------------------------------------------------------------------
+export const changePassword = async (req, res, next) => {
+  try {
+    const { currentPassword, newPassword } = req.body
+    if (!newPassword || newPassword.length < 8) {
+      res.status(400)
+      throw new Error("New password must be at least 8 characters")
+    }
+
+    const user = await User.findById(req.user._id).select("+password")
+    if (!user) {
+      res.status(404)
+      throw new Error("User not found")
+    }
+
+    if (user.password) {
+      if (!currentPassword || !(await user.matchPassword(currentPassword))) {
+        res.status(401)
+        throw new Error("Current password is incorrect")
+      }
+    }
+
+    user.password = newPassword
+    user.tokenVersion = (user.tokenVersion || 0) + 1
+    await user.save()
+
+    res.status(200).json({
+      success: true,
+      message: "Password updated successfully",
+      token: generateToken(user._id, { tokenVersion: user.tokenVersion }),
       user: user.toSafeObject(),
     })
   } catch (error) {

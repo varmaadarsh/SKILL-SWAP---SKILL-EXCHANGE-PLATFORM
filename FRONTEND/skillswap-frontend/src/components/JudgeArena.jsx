@@ -17,12 +17,12 @@ export const LANGUAGES = {
 }
 
 const DEFAULT_STARTERS = {
-  javascript: `function solve(nums) {\n  // your code here\n}\n`,
-  python:     `def solve(nums):\n    # your code here\n    pass\n`,
+  javascript: `const fs = require("fs");\nconst input = fs.readFileSync(0, "utf8").trim();\n// Parse input and print your answer with console.log\n`,
+  python:     `import sys\n\ndata = sys.stdin.read().strip()\n# Parse data and print your answer\n`,
   cpp:        `#include <bits/stdc++.h>\nusing namespace std;\n\nint main() {\n    // read input from cin\n    // write output to cout\n    return 0;\n}\n`,
   java:       `import java.util.*;\npublic class Main {\n    public static void main(String[] args) {\n        Scanner sc = new Scanner(System.in);\n        // your code here\n    }\n}\n`,
   c:          `#include <stdio.h>\nint main() {\n    // your code here\n    return 0;\n}\n`,
-  typescript: `function solve(nums: number[]): number {\n  // your code here\n  return 0;\n}\n`,
+  typescript: `import * as fs from "fs";\nconst input = fs.readFileSync(0, "utf8").trim();\n// Parse input and print your answer with console.log\n`,
   go:         `package main\nimport "fmt"\nfunc main() {\n    // your code here\n    fmt.Println("")\n}\n`,
   rust:       `use std::io::{self, BufRead};\nfn main() {\n    let stdin = io::stdin();\n    // your code here\n}\n`,
   csharp:     `using System;\nclass Program {\n    static void Main() {\n        // your code here\n    }\n}\n`,
@@ -81,7 +81,6 @@ const JudgeArena = ({ task, onClose }) => {
   const [theme, setTheme]             = useState("vs-dark")
   const [fontSize, setFontSize]       = useState(14)
   const [code, setCode]               = useState("")
-  const [fullscreen, setFullscreen]   = useState(false)
 
   // ── Bottom panel state ────────────────────────────────────────────────────
   const [bottomTab, setBottomTab]     = useState("results")
@@ -290,17 +289,8 @@ const JudgeArena = ({ task, onClose }) => {
     )
   }
 
-  const verdictColor = (v) => {
-    if (!v) return "text-gray-500"
-    if (v === "Accepted") return "text-emerald-400"
-    if (v === "Wrong Answer") return "text-red-400"
-    if (v === "Compilation Error") return "text-amber-400"
-    return "text-orange-400"
-  }
-
   // ── Dark theme for left panel ─────────────────────────────────────────────
   const isDark = theme === "vs-dark" || theme === "hc-black"
-  const panelBg = isDark ? "bg-[#1e1e1e]" : "bg-white"
   const panelBorder = isDark ? "border-white/10" : "border-gray-200"
   const textPrimary = isDark ? "text-gray-100" : "text-gray-900"
   const textSecondary = isDark ? "text-gray-400" : "text-gray-600"

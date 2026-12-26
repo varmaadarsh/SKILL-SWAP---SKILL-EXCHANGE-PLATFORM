@@ -33,6 +33,41 @@ const userSchema = new mongoose.Schema(
       type: String,
       default: null,
     },
+    fullName: {
+      type: String,
+      trim: true,
+      maxlength: 80,
+      default: "",
+    },
+    role: {
+      type: String,
+      enum: ["learner", "mentor", "admin"],
+      default: "learner",
+      index: true,
+    },
+    accountStatus: {
+      type: String,
+      enum: ["active", "suspended"],
+      default: "active",
+      index: true,
+    },
+    suspendedReason: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+    suspendedAt: {
+      type: Date,
+      default: null,
+    },
+    tokenVersion: {
+      type: Number,
+      default: 0,
+    },
+    acceptedTermsAt: {
+      type: Date,
+      default: null,
+    },
     // --- Phase A: profile fields ---
     bio: {
       type: String,
@@ -50,6 +85,21 @@ const userSchema = new mongoose.Schema(
       default: "",
       trim: true,
     },
+    education: {
+      type: String,
+      default: "",
+      trim: true,
+      maxlength: [300, "Education can't be longer than 300 characters"],
+    },
+    teachingInterests: {
+      type: String,
+      default: "",
+      trim: true,
+      maxlength: [400, "Teaching interests can't be longer than 400 characters"],
+    },
+    learningInterests: [{ type: String, trim: true, maxlength: 60 }],
+    knownSkills: [{ type: String, trim: true, maxlength: 60 }],
+    wantedSkillNames: [{ type: String, trim: true, maxlength: 60 }],
     experience: {
       type: String,
       default: "",
@@ -68,6 +118,21 @@ const userSchema = new mongoose.Schema(
       trim: true,
       maxlength: [500, "Skills Attained can't be longer than 500 characters"],
     },
+    savedCourses: [{ type: mongoose.Schema.Types.ObjectId, ref: "Course" }],
+    recentlyViewedCourses: [
+      {
+        course: { type: mongoose.Schema.Types.ObjectId, ref: "Course" },
+        viewedAt: { type: Date, default: Date.now },
+      },
+    ],
+    notificationPrefs: {
+      email: { type: Boolean, default: true },
+      bookings: { type: Boolean, default: true },
+      classes: { type: Boolean, default: true },
+      assignments: { type: Boolean, default: true },
+      chat: { type: Boolean, default: true },
+      announcements: { type: Boolean, default: true },
+    },
     // Kept in sync by skillController.js whenever a skill is added/removed
     skillsOffered: [{ type: mongoose.Schema.Types.ObjectId, ref: "Skill" }],
     skillsWanted: [{ type: mongoose.Schema.Types.ObjectId, ref: "Skill" }],
@@ -80,6 +145,14 @@ const userSchema = new mongoose.Schema(
       select: false,
     },
     emailVerificationExpires: {
+      type: Date,
+      select: false,
+    },
+    signupCompletionToken: {
+      type: String,
+      select: false,
+    },
+    signupCompletionExpires: {
       type: Date,
       select: false,
     },
@@ -111,15 +184,26 @@ userSchema.methods.toSafeObject = function () {
   return {
     id: this._id,
     username: this.username,
+    fullName: this.fullName || this.username,
     email: this.email,
+    role: this.role || "learner",
+    accountStatus: this.accountStatus || "active",
     avatar: this.avatar,
     bio: this.bio,
     location: this.location,
     timezone: this.timezone,
+    education: this.education,
+    teachingInterests: this.teachingInterests,
+    learningInterests: this.learningInterests || [],
+    knownSkills: this.knownSkills || [],
+    wantedSkillNames: this.wantedSkillNames || [],
     experience: this.experience,
     achievements: this.achievements,
     skillsAttained: this.skillsAttained,
+    savedCourses: this.savedCourses || [],
+    notificationPrefs: this.notificationPrefs,
     isVerified: this.isVerified,
+    hasPassword: Boolean(this.password),
     createdAt: this.createdAt,
   }
 }

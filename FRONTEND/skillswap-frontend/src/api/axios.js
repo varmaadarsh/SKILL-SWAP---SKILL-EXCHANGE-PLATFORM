@@ -14,12 +14,13 @@ api.interceptors.request.use((config) => {
   return config
 })
 
-// Clear token on 401 Unauthorized responses
+// Clear token and notify AuthContext on 401 Unauthorized responses
 api.interceptors.response.use(
   (response) => response,
   (error) => {
     if (error.response && error.response.status === 401) {
       localStorage.removeItem("skillswap_token")
+      window.dispatchEvent(new Event("skillswap:unauthorized"))
     }
     return Promise.reject(error)
   }

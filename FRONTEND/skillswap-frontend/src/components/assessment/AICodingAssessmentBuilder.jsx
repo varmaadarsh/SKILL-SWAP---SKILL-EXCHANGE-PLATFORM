@@ -18,7 +18,7 @@ const AICodingAssessmentBuilder = ({ onCreated, onCancel }) => {
     passingMarks: 60,
     totalMarks: 100,
     deadline: "",
-    allowedLanguages: ["javascript", "python", "cpp", "java"],
+    allowedLanguages: ["javascript", "python"],
     questionCount: 5,
   })
 
@@ -202,8 +202,8 @@ const AICodingAssessmentBuilder = ({ onCreated, onCancel }) => {
               <label className="block font-body text-xs font-semibold text-ink mb-1">Passing Marks</label>
               <input
                 type="number"
-                min={10}
-                max={100}
+                min={0}
+                max={form.totalMarks}
                 value={form.passingMarks}
                 onChange={(e) => setForm({ ...form, passingMarks: Number(e.target.value) })}
                 className="w-full px-3 py-2 rounded-lg border border-paper-dim bg-white font-mono text-sm"
@@ -228,9 +228,6 @@ const AICodingAssessmentBuilder = ({ onCreated, onCancel }) => {
               {[
                 ["javascript", "JavaScript"],
                 ["python", "Python"],
-                ["java", "Java"],
-                ["cpp", "C++"],
-                ["go", "Go"],
               ].map(([lang, label]) => (
                 <label key={lang} className="flex items-center gap-2 font-mono text-xs text-ink cursor-pointer">
                   <input
@@ -242,6 +239,9 @@ const AICodingAssessmentBuilder = ({ onCreated, onCancel }) => {
                 </label>
               ))}
             </div>
+            <p className="font-body text-[11px] text-moss/70 mt-1">
+              Function-graded assessments currently support JavaScript and Python.
+            </p>
           </div>
 
           <div className="flex justify-end gap-3 pt-4 border-t border-paper-dim">
@@ -254,8 +254,17 @@ const AICodingAssessmentBuilder = ({ onCreated, onCancel }) => {
               type="button"
               variant="primary"
               className="w-auto px-6"
-              disabled={!form.title.trim() || !form.skillId}
+              disabled={!form.title.trim() || !form.skillId || form.allowedLanguages.length === 0}
               onClick={() => {
+                if (form.totalMarks <= 0) {
+                  setError("Total marks must be greater than 0")
+                  return
+                }
+                if (form.passingMarks < 0 || form.passingMarks > form.totalMarks) {
+                  setError("Passing marks must be between 0 and total marks")
+                  return
+                }
+                setError("")
                 setStep(2)
                 handleAISearch()
               }}

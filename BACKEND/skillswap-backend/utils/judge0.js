@@ -12,9 +12,11 @@
 //   JUDGE0_API_KEY=your_rapidapi_key                 (only for RapidAPI)
 // ---------------------------------------------------------------------------
 
-const BASE_URL = process.env.JUDGE0_API_URL || ""
-const RAPID_KEY = process.env.JUDGE0_API_KEY || ""
-const IS_RAPIDAPI = BASE_URL.includes("rapidapi.com")
+function getConfig() {
+  const baseUrl = process.env.JUDGE0_API_URL || ""
+  const rapidKey = process.env.JUDGE0_API_KEY || ""
+  return { baseUrl, rapidKey, isRapidApi: baseUrl.includes("rapidapi.com") }
+}
 
 // Judge0 language IDs (CE edition)
 export const LANGUAGE_IDS = {
@@ -90,9 +92,10 @@ export function normalizeOutput(str) {
 }
 
 function getHeaders() {
+  const { rapidKey, isRapidApi } = getConfig()
   const h = { "Content-Type": "application/json" }
-  if (IS_RAPIDAPI && RAPID_KEY) {
-    h["X-RapidAPI-Key"] = RAPID_KEY
+  if (isRapidApi && rapidKey) {
+    h["X-RapidAPI-Key"] = rapidKey
     h["X-RapidAPI-Host"] = "judge0-ce.p.rapidapi.com"
   }
   return h
@@ -100,9 +103,10 @@ function getHeaders() {
 
 // Check if Judge0 is reachable
 export async function isJudge0Available() {
-  if (!BASE_URL) return false
+  const { baseUrl } = getConfig()
+  if (!baseUrl) return false
   try {
-    const res = await fetch(`${BASE_URL}/about`, {
+    const res = await fetch(`${baseUrl}/about`, {
       headers: getHeaders(),
       signal: AbortSignal.timeout(5000),
     })
@@ -120,11 +124,12 @@ export async function judge0Run({
   timeLimit = 2,       // seconds
   memoryLimit = 262144 // KB (256 MB)
 }) {
+  const { baseUrl } = getConfig()
   const languageId = LANGUAGE_IDS[languageKey] || LANGUAGE_IDS.python
   const headers = getHeaders()
 
   // Submit
-  const postRes = await fetch(`${BASE_URL}/submissions?base64_encoded=false&wait=false`, {
+  const postRes = await fetch(`${baseUrl}/submissions?base64_encoded=false&wait=false`, {
     method: "POST",
     headers,
     body: JSON.stringify({
@@ -147,7 +152,7 @@ export async function judge0Run({
   const MAX_POLLS = 30
   for (let i = 0; i < MAX_POLLS; i++) {
     await new Promise((r) => setTimeout(r, 1000))
-    const getRes = await fetch(`${BASE_URL}/submissions/${token}?base64_encoded=false`, { headers })
+    const getRes = await fetch(`${baseUrl}/submissions/${token}?base64_encoded=false`, { headers })
     if (!getRes.ok) continue
     const result = await getRes.json()
     const sid = result.status?.id

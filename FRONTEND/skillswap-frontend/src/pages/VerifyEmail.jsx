@@ -24,7 +24,9 @@ const VerifyEmail = () => {
         setStatus("success")
         setMessage(data.message)
         setTimeout(() => {
-          navigate(`/signup?verified=1&email=${encodeURIComponent(data.email)}`)
+          navigate(
+            `/signup?verified=1&email=${encodeURIComponent(data.email)}&token=${encodeURIComponent(data.completionToken || "")}`
+          )
         }, 1500)
       } catch (err) {
         setStatus("error")

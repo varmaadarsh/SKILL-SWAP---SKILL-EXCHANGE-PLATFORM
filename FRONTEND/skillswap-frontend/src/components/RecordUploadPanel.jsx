@@ -70,7 +70,7 @@ const RecordUploadPanel = ({ onSubmitFile, onSubmitLink, submitting, existingPro
       setIsRecording(true)
       setElapsedSec(0)
       timerRef.current = setInterval(() => setElapsedSec((s) => s + 1), 1000)
-    } catch (err) {
+    } catch {
       setError(
         "Could not access your camera/microphone. Check your browser permissions and try again."
       )

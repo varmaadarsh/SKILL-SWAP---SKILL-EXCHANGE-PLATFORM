@@ -19,6 +19,23 @@ const bookingSchema = new mongoose.Schema(
       ref: "Skill",
       required: true,
     },
+    course: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Course",
+      default: null,
+      index: true,
+    },
+    learningModel: {
+      type: String,
+      enum: ["one_way", "mutual"],
+      default: "one_way",
+    },
+    offeredSkill: {
+      type: String,
+      default: "",
+      trim: true,
+      maxlength: 120,
+    },
     // pending    - learner sent an enrollment request, mentor hasn't responded
     // accepted   - mentor accepted the request; learner still needs to pick a slot
     // confirmed  - learner picked a date/time from the mentor's availability
@@ -97,6 +114,10 @@ const bookingSchema = new mongoose.Schema(
 
 bookingSchema.index({ learner: 1, status: 1 })
 bookingSchema.index({ mentor: 1, status: 1 })
+bookingSchema.index(
+  { mentor: 1, scheduledDate: 1, scheduledTime: 1 },
+  { unique: true, partialFilterExpression: { status: "confirmed" } }
+)
 
 const Booking = mongoose.model("Booking", bookingSchema)
 

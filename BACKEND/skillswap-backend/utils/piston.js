@@ -18,7 +18,9 @@
 
 import { normalizeOutput } from "./judge0.js"
 
-const BASE_URL = process.env.PISTON_API_URL || "https://emkc.org/api/v2/piston"
+function getBaseUrl() {
+  return process.env.PISTON_API_URL || "https://emkc.org/api/v2/piston"
+}
 
 // Candidate Piston language names/aliases to try for each of our language
 // keys, in priority order. Piston's exact slugs can differ slightly by
@@ -58,7 +60,7 @@ const RUNTIMES_TTL_MS = 10 * 60 * 1000 // 10 min — runtimes rarely change
 async function getRuntimes() {
   const now = Date.now()
   if (runtimesCache && now - runtimesCacheAt < RUNTIMES_TTL_MS) return runtimesCache
-  const res = await fetch(`${BASE_URL}/runtimes`, { signal: AbortSignal.timeout(8000) })
+  const res = await fetch(`${getBaseUrl()}/runtimes`, { signal: AbortSignal.timeout(8000) })
   if (!res.ok) throw new Error(`Piston runtimes fetch failed with status ${res.status}`)
   runtimesCache = await res.json()
   runtimesCacheAt = now
@@ -95,7 +97,7 @@ export async function pistonRun({ sourceCode, languageKey, stdin = "", timeoutMs
     throw new Error(`Piston has no runtime available for "${languageKey}"`)
   }
 
-  const res = await fetch(`${BASE_URL}/execute`, {
+  const res = await fetch(`${getBaseUrl()}/execute`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -103,17 +105,28 @@ export async function pistonRun({ sourceCode, languageKey, stdin = "", timeoutMs
       version:  runtime.version,
       files:    [{ name: FILE_NAMES[languageKey] || "main.txt", content: sourceCode }],
       stdin,
-      compile_timeout: timeoutMs,
-      run_timeout:     timeoutMs,
+      compile_timeout: Math.min(Math.max(timeoutMs, 5000), 10000),
+      run_timeout:     Math.min(timeoutMs, 3000),
     }),
     signal: AbortSignal.timeout(timeoutMs + 8000),
   })
 
+  if (res.status === 401 || res.status === 403) {
+    let detail = ""
+    try { detail = (await res.json())?.message || "" } catch {}
+    const err = new Error(
+      `PISTON_UNAUTHORIZED: ${detail || "Public Piston API rejected the request (401/403). Self-host Piston or configure Judge0."}`
+    )
+    err.code = "PISTON_UNAUTHORIZED"
+    throw err
+  }
   if (res.status === 429) {
     throw new Error("RATE_LIMITED")
   }
   if (!res.ok) {
-    throw new Error(`Piston execute failed with status ${res.status}`)
+    let detail = ""
+    try { detail = (await res.json())?.message || "" } catch {}
+    throw new Error(`Piston execute failed with status ${res.status}${detail ? `: ${detail}` : ""}`)
   }
 
   const data = await res.json()

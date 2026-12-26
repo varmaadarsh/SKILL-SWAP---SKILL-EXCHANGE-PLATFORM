@@ -2,7 +2,10 @@ import { Server } from "socket.io"
 import jwt from "jsonwebtoken"
 import User from "../models/User.js"
 import Booking from "../models/Booking.js"
+import LiveClass from "../models/LiveClass.js"
+import Attendance from "../models/Attendance.js"
 import notify from "../utils/notify.js"
+import { setSocketIO } from "../utils/socketRegistry.js"
 import { initRoomPresence, addParticipant, removeParticipant, isUsingRedis } from "../utils/roomPresence.js"
 
 // ---------------------------------------------------------------------------
@@ -58,6 +61,7 @@ export async function initSocket(httpServer, allowedOrigins) {
   }
 
   await initRoomPresence()
+  setSocketIO(io)
 
   // Auth handshake - same JWT used for REST calls, passed via `auth.token`
   io.use(async (socket, next) => {
@@ -80,12 +84,81 @@ export async function initSocket(httpServer, allowedOrigins) {
     // other change to this file.
     socket.join(socket.user._id.toString())
 
-    socket.on("join-room", async ({ bookingId }) => {
+    socket.on("join-room", async ({ bookingId, classId }) => {
       try {
-        const booking = await Booking.findById(bookingId)
+        const uid = socket.user._id.toString()
+
+        // New Course LiveClass Room path (with automatic Attendance recording)
+        if (classId) {
+          const liveClass = await LiveClass.findById(classId).populate("chatLog.sender", "username fullName")
+          if (!liveClass) return socket.emit("error-message", "Live class not found")
+
+          const isMentor = liveClass.mentor.toString() === uid
+          const isLearner = liveClass.learners.some((l) => l.toString() === uid)
+          if (!isMentor && !isLearner && socket.user.role !== "admin") {
+            return socket.emit("error-message", "You are not authorized to join this class")
+          }
+          if (liveClass.status === "cancelled" || liveClass.status === "completed") {
+            return socket.emit("error-message", `This class is ${liveClass.status}`)
+          }
+
+          socket.data.bookingId = classId
+          socket.data.isClassRoom = true
+          socket.data.isMentor = isMentor
+          socket.data.joinedAt = Date.now()
+          socket.join(classId)
+
+          const wasNotStarted = !liveClass.liveStartedAt || liveClass.status === "upcoming"
+          if (!liveClass.liveStartedAt || liveClass.status === "upcoming") {
+            liveClass.liveStartedAt = liveClass.liveStartedAt || new Date()
+            liveClass.status = "ongoing"
+            await liveClass.save()
+          }
+          // Notify enrolled learners in real time when the mentor starts the class
+          if (isMentor && wasNotStarted) {
+            await Promise.all(
+              (liveClass.learners || []).map((lid) =>
+                notify({
+                  user: lid,
+                  type: "class_started",
+                  title: `Class started: ${liveClass.title}`,
+                  message: `${socket.user.fullName || socket.user.username} has started the live class. Click Join to enter.`,
+                  link: `/session/class/${classId}`,
+                  relatedCourse: liveClass.course,
+                })
+              )
+            )
+          }
+          if (isLearner) {
+            await Attendance.findOneAndUpdate(
+              { liveClass: classId, learner: uid },
+              { $set: { course: liveClass.course, status: "present", joinedAt: new Date() } },
+              { upsert: true, new: true }
+            )
+          }
+
+          const otherAlreadyPresent = await addParticipant(classId, uid)
+          socket.emit("joined", {
+            isMentor,
+            notes: liveClass.notes,
+            board: liveClass.board,
+            chatLog: liveClass.chatLog.slice(-200).map((m) => ({
+              sender: m.sender?._id || m.sender,
+              senderUsername: m.sender?.fullName || m.sender?.username,
+              text: m.text,
+              sentAt: m.sentAt,
+            })),
+            otherAlreadyPresent,
+          })
+          if (otherAlreadyPresent) {
+            socket.to(classId).emit("peer-joined", { username: socket.user.fullName || socket.user.username })
+          }
+          return
+        }
+
+        const booking = await Booking.findById(bookingId).populate("chatLog.sender", "username")
         if (!booking) return socket.emit("error-message", "Session not found")
 
-        const uid = socket.user._id.toString()
         const isMentor = booking.mentor.toString() === uid
         const isLearner = booking.learner.toString() === uid
         if (!isMentor && !isLearner) {
@@ -115,7 +188,12 @@ export async function initSocket(httpServer, allowedOrigins) {
           isMentor,
           notes: booking.notes,
           board: booking.board,
-          chatLog: booking.chatLog.slice(-200),
+          chatLog: booking.chatLog.slice(-200).map((m) => ({
+            sender: m.sender?._id || m.sender,
+            senderUsername: m.sender?.username,
+            text: m.text,
+            sentAt: m.sentAt,
+          })),
           otherAlreadyPresent,
         })
 
@@ -146,17 +224,28 @@ export async function initSocket(httpServer, allowedOrigins) {
     socket.on("screen-share-status", ({ sharing }) => {
       if (!socket.data.bookingId) return
       socket.to(socket.data.bookingId).emit("screen-share-status", {
-        username: socket.user.username,
+        username: socket.user.fullName || socket.user.username,
         sharing: Boolean(sharing),
       })
     })
 
-    // ---- Real-time chat, persisted onto the booking doc ----
+    // ---- Raise Hand indicator ----
+    socket.on("raise-hand", ({ raised }) => {
+      if (!socket.data.bookingId) return
+      io.to(socket.data.bookingId).emit("raise-hand", {
+        userId: socket.user._id.toString(),
+        username: socket.user.fullName || socket.user.username,
+        raised: Boolean(raised),
+      })
+    })
+
+    // ---- Real-time chat, persisted onto the booking or liveClass doc ----
     socket.on("chat-message", async ({ text }) => {
       if (!socket.data.bookingId || !text || !text.trim()) return
       const entry = { sender: socket.user._id, text: text.trim().slice(0, 1000), sentAt: new Date() }
+      const Model = socket.data.isClassRoom ? LiveClass : Booking
       try {
-        await Booking.findByIdAndUpdate(socket.data.bookingId, { $push: { chatLog: entry } })
+        await Model.findByIdAndUpdate(socket.data.bookingId, { $push: { chatLog: entry } })
       } catch {
         // best-effort persistence - the live message still gets delivered below
       }
@@ -164,7 +253,7 @@ export async function initSocket(httpServer, allowedOrigins) {
         text: entry.text,
         sentAt: entry.sentAt,
         senderId: socket.user._id,
-        senderUsername: socket.user.username,
+        senderUsername: socket.user.fullName || socket.user.username,
       })
     })
 
@@ -173,8 +262,9 @@ export async function initSocket(httpServer, allowedOrigins) {
       if (!socket.data.bookingId || typeof notes !== "string") return
       const trimmed = notes.slice(0, 20000)
       socket.to(socket.data.bookingId).emit("notes-update", { notes: trimmed })
+      const Model = socket.data.isClassRoom ? LiveClass : Booking
       try {
-        await Booking.findByIdAndUpdate(socket.data.bookingId, { notes: trimmed })
+        await Model.findByIdAndUpdate(socket.data.bookingId, { notes: trimmed })
       } catch {}
     })
 
@@ -189,27 +279,57 @@ export async function initSocket(httpServer, allowedOrigins) {
         tool: stroke.tool === "eraser" ? "eraser" : "pen",
       }
       socket.to(socket.data.bookingId).emit("board-stroke", safeStroke)
+      const Model = socket.data.isClassRoom ? LiveClass : Booking
       try {
-        await Booking.findByIdAndUpdate(socket.data.bookingId, { $push: { board: safeStroke } })
+        await Model.findByIdAndUpdate(socket.data.bookingId, { $push: { board: safeStroke } })
       } catch {}
     })
 
     socket.on("board-clear", async () => {
       if (!socket.data.bookingId || !socket.data.isMentor) return
       socket.to(socket.data.bookingId).emit("board-clear")
+      const Model = socket.data.isClassRoom ? LiveClass : Booking
       try {
-        await Booking.findByIdAndUpdate(socket.data.bookingId, { board: [] })
+        await Model.findByIdAndUpdate(socket.data.bookingId, { board: [] })
       } catch {}
     })
 
-    // ---- Ending the session - either party can end it. Mirrors the manual
-    // "Mark as Completed" REST action, so both paths converge on the same
-    // booking.status = "completed" outcome, and both notify the other side. ----
+    // ---- Ending the session ----
     socket.on("end-session", async () => {
       if (!socket.data.bookingId) return
       try {
-        const booking = await Booking.findByIdAndUpdate(
-          socket.data.bookingId,
+        if (socket.data.isClassRoom) {
+          if (!socket.data.isMentor) return
+          const liveClass = await LiveClass.findOneAndUpdate(
+            { _id: socket.data.bookingId, status: { $in: ["upcoming", "ongoing"] } },
+            { status: "completed", liveEndedAt: new Date() },
+            { new: true }
+          )
+          if (liveClass) {
+            const payload = {
+              isClassRoom: true,
+              endedBy: socket.user._id.toString(),
+              mentorMessage: "You ended the class. You can now upload notes.",
+              learnerMessage: "Your mentor has ended the class.",
+            }
+            io.to(socket.data.bookingId).emit("session-ended", payload)
+            await Promise.all(
+              (liveClass.learners || []).map((lid) =>
+                notify({
+                  user: lid,
+                  type: "class_ended",
+                  title: `Class ended: ${liveClass.title}`,
+                  message: "Your mentor has ended the class.",
+                  link: "/learner/classes",
+                  relatedCourse: liveClass.course,
+                })
+              )
+            )
+          }
+          return
+        }
+        const booking = await Booking.findOneAndUpdate(
+          { _id: socket.data.bookingId, status: "confirmed" },
           { status: "completed", liveEndedAt: new Date() },
           { new: true }
         )
@@ -224,9 +344,9 @@ export async function initSocket(httpServer, allowedOrigins) {
             link: `/session/${booking._id}`,
             relatedBooking: booking._id,
           })
+          io.to(socket.data.bookingId).emit("session-ended")
         }
       } catch {}
-      io.to(socket.data.bookingId).emit("session-ended")
     })
 
     socket.on("leave-room", () => handleLeave(socket))
@@ -236,6 +356,13 @@ export async function initSocket(httpServer, allowedOrigins) {
   async function handleLeave(socket) {
     const bookingId = socket.data.bookingId
     if (!bookingId) return
+    if (socket.data.isClassRoom && !socket.data.isMentor && socket.data.joinedAt) {
+      const mins = Math.max(1, Math.round((Date.now() - socket.data.joinedAt) / 60000))
+      await Attendance.findOneAndUpdate(
+        { liveClass: bookingId, learner: socket.user._id },
+        { $set: { leftAt: new Date() }, $inc: { durationMinutes: mins } }
+      ).catch(() => {})
+    }
     await removeParticipant(bookingId, socket.user._id.toString())
     socket.to(bookingId).emit("peer-left")
     socket.data.bookingId = null

@@ -62,9 +62,52 @@ export const createAssessment = async (req, res, next) => {
       raise(res, 403, "You can only create assessments for skills you teach")
     }
 
-    // 1. Save all selected questions into CodingQuestion model
+    const safeTotalMarks = Number(totalMarks || 100)
+    const safePassingMarks = Number(passingMarks ?? 60)
+    const safeDuration = Number(durationMinutes)
+    const safeLanguages = Array.isArray(allowedLanguages) && allowedLanguages.length > 0
+      ? allowedLanguages.filter((l) => typeof l === "string" && l.trim())
+      : ["javascript", "python"]
+
+    if (!Number.isFinite(safeDuration) || safeDuration < 5 || safeDuration > 300) {
+      raise(res, 400, "durationMinutes must be between 5 and 300")
+    }
+    if (!Number.isFinite(safeTotalMarks) || safeTotalMarks <= 0) {
+      raise(res, 400, "totalMarks must be a positive number")
+    }
+    if (!Number.isFinite(safePassingMarks) || safePassingMarks < 0 || safePassingMarks > safeTotalMarks) {
+      raise(res, 400, "passingMarks must be between 0 and totalMarks")
+    }
+    if (safeLanguages.length === 0) {
+      raise(res, 400, "At least one allowed language is required")
+    }
+
+    // 1. Save all selected questions into CodingQuestion model using the
+    //    schema's unified `testCases` array with `isSample` flags.
     const savedQuestionIds = []
     for (const q of selectedQuestions) {
+      const normalizedCases = Array.isArray(q.testCases) && q.testCases.length > 0
+        ? q.testCases.map((tc) => ({
+            input: String(tc.input ?? ""),
+            expectedOutput: String(tc.expectedOutput ?? ""),
+            isSample: Boolean(tc.isSample),
+            explanation: tc.explanation || "",
+          }))
+        : [
+            ...(q.sampleTestCases || []).map((tc) => ({
+              input: String(tc.input ?? ""),
+              expectedOutput: String(tc.expectedOutput ?? ""),
+              isSample: true,
+              explanation: tc.explanation || "",
+            })),
+            ...(q.hiddenTestCases || []).map((tc) => ({
+              input: String(tc.input ?? ""),
+              expectedOutput: String(tc.expectedOutput ?? ""),
+              isSample: false,
+              explanation: "",
+            })),
+          ]
+
       const createdQ = await CodingQuestion.create({
         creator: req.user._id,
         title: q.title,
@@ -75,11 +118,10 @@ export const createAssessment = async (req, res, next) => {
         constraints: q.constraints || "",
         inputFormat: q.inputFormat || "",
         outputFormat: q.outputFormat || "",
-        sampleTestCases: q.sampleTestCases || [],
-        hiddenTestCases: q.hiddenTestCases || [],
+        testCases: normalizedCases,
         starterCodes: q.starterCodes || [],
-        supportedLanguages: allowedLanguages || ["javascript", "python", "cpp", "java"],
-        marks: Math.round((totalMarks || 100) / selectedQuestions.length),
+        supportedLanguages: safeLanguages,
+        marks: Math.round(safeTotalMarks / selectedQuestions.length),
       })
       savedQuestionIds.push(createdQ._id)
     }
@@ -91,11 +133,11 @@ export const createAssessment = async (req, res, next) => {
       title: title.trim(),
       description: description?.trim() || "",
       difficulty: difficulty || "easy",
-      durationMinutes: Number(durationMinutes),
-      passingMarks: Number(passingMarks || 60),
-      totalMarks: Number(totalMarks || 100),
+      durationMinutes: safeDuration,
+      passingMarks: safePassingMarks,
+      totalMarks: safeTotalMarks,
       deadline: deadline || null,
-      allowedLanguages: allowedLanguages || ["javascript", "python", "cpp", "java"],
+      allowedLanguages: safeLanguages,
       questions: savedQuestionIds,
       status: "published",
     })
@@ -168,10 +210,18 @@ export const getAssessmentById = async (req, res, next) => {
 
     if (!assessment) raise(res, 404, "Assessment not found")
 
+    const isOwner = assessment.mentor?._id?.toString() === req.user._id.toString()
+    if (!isOwner && assessment.status !== "published") {
+      raise(res, 403, "This assessment isn't currently available")
+    }
+
     // Strip hidden test cases from questions before sending to client
     const safeQuestions = assessment.questions.map((q) => {
       const obj = q.toObject()
-      obj.hiddenTestCases = undefined // SECURITY: Never leak hidden test cases
+      const sampleOnly = (obj.testCases || []).filter((tc) => tc.isSample)
+      obj.testCases = sampleOnly
+      obj.sampleTestCases = sampleOnly // backward-compatible alias for UI
+      obj.hiddenTestCases = undefined
       return obj
     })
 
@@ -193,18 +243,45 @@ export const getAssessmentById = async (req, res, next) => {
 // ---------------------------------------------------------------------------
 export const runSampleAssessment = async (req, res, next) => {
   try {
+    const assessment = await CodingAssessment.findById(req.params.id)
+    if (!assessment) raise(res, 404, "Assessment not found")
+    if (assessment.status !== "published") {
+      raise(res, 403, "This assessment isn't currently available")
+    }
+    if (assessment.deadline && new Date(assessment.deadline).getTime() < Date.now()) {
+      raise(res, 400, "This assessment deadline has passed")
+    }
+
     const { questionId, code, language } = req.body
+    const belongsToAssessment = assessment.questions.some(
+      (id) => id.toString() === String(questionId)
+    )
+    if (!belongsToAssessment) {
+      raise(res, 400, "Question does not belong to this assessment")
+    }
+
+    const allowedLangs = assessment.allowedLanguages?.length
+      ? assessment.allowedLanguages
+      : ["javascript", "python"]
+    const chosenLang = language || allowedLangs[0]
+    if (!allowedLangs.includes(chosenLang)) {
+      raise(res, 400, `Language "${chosenLang}" is not allowed for this assessment`)
+    }
+
     const question = await CodingQuestion.findById(questionId)
     if (!question) raise(res, 404, "Question not found")
 
-    const samples = question.sampleTestCases.map((tc) => ({
-      input: tc.input,
-      expectedOutput: tc.expectedOutput,
-    }))
+    const samples = (question.testCases || [])
+      .filter((tc) => tc.isSample)
+      .map((tc) => ({
+        input: tc.input,
+        expectedOutput: tc.expectedOutput,
+      }))
 
     const outcome = await runTests(code, samples, {
-      language: language || "javascript",
+      language: chosenLang,
       timeoutMs: (question.timeLimit || 2) * 1000,
+      mode: "function",
     })
 
     res.status(200).json({ success: true, ...outcome })
@@ -216,27 +293,51 @@ export const runSampleAssessment = async (req, res, next) => {
 // ---------------------------------------------------------------------------
 // @route   POST /api/assessments/:id/submit
 // @desc    Learner "Submit Code" — evaluates ALL questions against HIDDEN test cases
-//          using Judge0 / Docker sandbox, auto-calculates total score & pass status.
+//          using Judge0 / Piston / Docker sandbox, auto-calculates total score & pass status.
 // @access  Private
 // ---------------------------------------------------------------------------
 export const submitAssessment = async (req, res, next) => {
   try {
     const assessment = await CodingAssessment.findById(req.params.id).populate("questions")
     if (!assessment) raise(res, 404, "Assessment not found")
+    if (assessment.status !== "published") {
+      raise(res, 403, "This assessment isn't accepting submissions")
+    }
+    if (assessment.deadline && new Date(assessment.deadline).getTime() < Date.now()) {
+      raise(res, 400, "This assessment deadline has passed")
+    }
+
+    const existing = await AssessmentSubmission.findOne({
+      assessment: assessment._id,
+      learner: req.user._id,
+      status: { $in: ["submitted", "evaluated"] },
+    })
+    if (existing) {
+      raise(res, 409, "You have already submitted this assessment")
+    }
 
     const { solutions } = req.body // Map or Object of { questionId: { code, language } }
-    if (!solutions) raise(res, 400, "Solutions object required")
+    if (!solutions || typeof solutions !== "object") {
+      raise(res, 400, "Solutions object required")
+    }
+
+    const allowedLangs = assessment.allowedLanguages?.length
+      ? assessment.allowedLanguages
+      : ["javascript", "python"]
 
     let totalScore = 0
     const questionSubmissions = []
 
     for (const q of assessment.questions) {
-      const sol = solutions[q._id.toString()] || { code: "", language: "javascript" }
+      const sol = solutions[q._id.toString()] || { code: "", language: allowedLangs[0] }
       const code = sol.code || ""
-      const language = sol.language || "javascript"
+      const language = sol.language || allowedLangs[0]
+      if (!allowedLangs.includes(language)) {
+        raise(res, 400, `Language "${language}" is not allowed for this assessment`)
+      }
 
       // Evaluate against ALL test cases (sample + hidden)
-      const allCases = [...q.sampleTestCases, ...q.hiddenTestCases].map((tc) => ({
+      const allCases = (q.testCases || []).map((tc) => ({
         input: tc.input,
         expectedOutput: tc.expectedOutput,
         isSample: tc.isSample,
@@ -245,10 +346,11 @@ export const submitAssessment = async (req, res, next) => {
       const outcome = await runTests(code, allCases, {
         language,
         timeoutMs: (q.timeLimit || 2) * 1000,
+        mode: "function",
       })
 
       let passedCount = 0
-      let verdict = outcome.overallVerdict || "Wrong Answer"
+      const verdict = outcome.overallVerdict || "Wrong Answer"
       const totalCount = allCases.length
 
       if (!outcome.fatalError && outcome.results) {
@@ -262,7 +364,7 @@ export const submitAssessment = async (req, res, next) => {
         question: q._id,
         code,
         language,
-        verdict: passedCount === totalCount ? "Accepted" : verdict,
+        verdict: totalCount > 0 && passedCount === totalCount ? "Accepted" : verdict,
         score: qScore,
         passedCount,
         totalCount,

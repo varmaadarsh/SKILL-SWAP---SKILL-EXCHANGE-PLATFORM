@@ -28,6 +28,12 @@ export const AuthProvider = ({ children }) => {
     loadUser()
   }, [loadUser])
 
+  useEffect(() => {
+    const onUnauthorized = () => setUser(null)
+    window.addEventListener("skillswap:unauthorized", onUnauthorized)
+    return () => window.removeEventListener("skillswap:unauthorized", onUnauthorized)
+  }, [])
+
   // Store token + user after login / signup / google auth / reset password
   const login = (token, userData) => {
     localStorage.setItem("skillswap_token", token)
