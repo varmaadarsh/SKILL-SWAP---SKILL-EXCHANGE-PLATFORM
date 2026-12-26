@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 # Skill Swap
 
 **Learn Something New. Share What You Know.**
@@ -7,7 +6,22 @@ Skill Swap is a full-stack **MERN** (MongoDB, Express.js, React.js, Node.js) ski
 
 Skill Swap unifies three role-based portals (**Learner**, **Mentor**, and **Admin**), live WebRTC classes, real-time chat and notifications, learning materials, verifiable certificates, and a multi-language LeetCode-style sandboxed coding platform (**C, C++, Java, Python, JavaScript**).
 
-For step-by-step instructions on using the website, see **[USER_GUIDE.md](./USER_GUIDE.md)**.
+> **User Manual:** For step-by-step instructions on using every portal, see **[USER_GUIDE.md](./USER_GUIDE.md)**.
+
+## Table of Contents
+
+- [Key Features & Functionality](#key-features--functionality)
+- [Screenshots & Demonstration Gallery](#screenshots--demonstration-gallery)
+- [Core Learning Models](#core-learning-models)
+- [Architecture Overview](#architecture-overview)
+- [Repository Structure](#repository-structure)
+- [End-to-End Application Flows](#end-to-end-application-flows)
+- [Local Setup & Running](#local-setup--running)
+- [Production Deployment Guide](#production-deployment-guide)
+- [How to Push Cleanly to GitHub](#how-to-push-cleanly-to-github)
+- [Testing, Debugging & Known Limitations](#testing-debugging--known-limitations)
+- [Development Tooling & Code0 Extension Checklist](#development-tooling--code0-extension-checklist)
+- [Key Security & Production Notes](#key-security--production-notes)
 
 ---
 
@@ -52,13 +66,13 @@ All screenshots below were captured live at `1440×900` against the running MERN
 |---|---|---|
 | ![Learner Assignments](docs/screenshots/learner-assignments.png) | ![Learner Coding IDE](docs/screenshots/learner-ide.png) | ![Learner Progress](docs/screenshots/learner-progress.png) |
 
-| Learning Materials | Real-Time Chat (Unread Badges) | Certificates & Reviews |
-|---|---|---|
-| ![Learner Materials](docs/screenshots/learner-materials.png) | ![Learner Chat](docs/screenshots/learner-chat.png) | ![Learner Certificates](docs/screenshots/learner-certificates.png) |
+| Learning Materials | Real-Time Chat (Unread Badges) |
+|---|---|
+| ![Learner Materials](docs/screenshots/learner-materials.png) | ![Learner Chat](docs/screenshots/learner-chat.png) |
 
-| Reviews & Feedback |
-|---|
-| ![Learner Reviews](docs/screenshots/learner-reviews.png) |
+| Verifiable Certificates | Reviews & Feedback |
+|---|---|
+| ![Learner Certificates](docs/screenshots/learner-certificates.png) | ![Learner Reviews](docs/screenshots/learner-reviews.png) |
 
 ### Mentor Hub (`/mentor/*`)
 
@@ -159,7 +173,7 @@ SKILL SWAP/
 ├── BACKEND/
 │   └── skillswap-backend/
 │       ├── server.js                  # Express + Socket.IO entry point, security headers, DB guard
-│       ├── package.json               # Scripts: start, dev, test, seed:admin
+│       ├── package.json               # Scripts: start, dev, test, seed:admin, seed:demo
 │       ├── .env.example               # Template for backend environment variables
 │       ├── config/
 │       │   ├── db.js                  # MongoDB connection with retry backoff
@@ -188,7 +202,9 @@ SKILL SWAP/
 │       │   ├── generateToken.js       # JWT signing with tokenVersion & expiry
 │       │   ├── notify.js / socketRegistry.js # Real-time notification dispatch
 │       │   └── validators.js / auditLog.js / sendEmail.js / calendarInvite.js
-│       ├── scripts/seedAdmin.js       # One-time script to create/promote an Admin account
+│       ├── scripts/
+│       │   ├── seedAdmin.js           # Create/promote an Admin account
+│       │   └── seedDemoData.js        # Idempotent 2-mentor + 3-learner demo dataset
 │       └── tests/                     # 58 unit tests via `node --test`
 └── FRONTEND/
     └── skillswap-frontend/
@@ -221,12 +237,14 @@ SKILL SWAP/
 ## End-to-End Application Flows
 
 ### 1. Authentication & Role Security
+
 - **Email Sign Up** → role selection (`Learner` or `Mentor`) → email verification (Brevo) → JWT session.
 - **Google OAuth** → frontend fetches `GET /api/auth/config` so its Google Client ID automatically stays synced with the backend `audience` check (prevents audience mismatch errors).
 - **Protected Routes & RBAC** → backend enforces `protect` + `requireRole()` and `tokenVersion` revocation on password reset / suspension.
 - **Active Mode Label** → top-right label tracks **Learner** / **Mentor** / **Admin** immediately when switching hubs and persists across refreshes.
 
 ### 2. Mentor Skill Verification (Per Skill)
+
 1. **My Skills → Add New Skill** (category, name, experience level, certificate file).
 2. **AI-Assisted Certificate Analysis** (flags inconsistencies for human review — never auto-approves).
 3. **LeetCode-Style Skill Assessment** (MCQs + sandboxed coding with sample `Run` and hidden `Submit`; hidden cases never leave the backend).
@@ -235,11 +253,13 @@ SKILL SWAP/
 6. **Admin Verification Queue** → approve, reject, or request more info. Approving sets `User.isVerified = true` and enables publishing courses for that specific skill.
 
 ### 3. Courses, Bookings & Enrollment
+
 - Mentors create structured courses (**Modules → Topics → Minutes & Days**) only under **approved** skills.
 - Learners browse published courses, open full details + roadmap + mentor profile modal, and submit a **One-Way** or **Mutual Exchange** booking request.
 - Enrollment is created **only after mentor acceptance** (no duplicates).
 
 ### 4. Zoom-Style Live Classes & Attendance
+
 - Mentor schedules a class → clicks **Start Class** → learners receive a real-time **notification with a Join button**.
 - Pre-join camera/mic preview → WebRTC video grid, mute/camera, screen share spotlight, participant list, raise hand, whiteboard, shared notes, class timer, and **chat panel with unread badge (1, 2, 3…)**.
 - **Leave** lets either participant exit; **End Class** (mentor only) automatically disconnects learners and shows distinct messages:
@@ -247,6 +267,7 @@ SKILL SWAP/
   - Learner: *"Your mentor has ended the class."*
 
 ### 5. Assignments & LeetCode-Style Coding Platform
+
 - Supported types: **Notes**, **Video**, and **Code** (Online Assessment removed from assignments; mentor skill verification stays intact).
 - Mentor creation order: **Course → Student(s) → Type → Details → Publish**.
 - For **Code** assignments:
@@ -259,6 +280,7 @@ SKILL SWAP/
   - Shows a pre-submit **`"X% completed"`** indicator.
 
 ### 6. Learning Materials, Chat & Certificates
+
 - **Materials**: mentor upload with course, title, description, topic, subtopic, progress bar, and pre-save preview. Authorized `/view` (inline modal) and `/download` (preserves original filename).
 - **Chat**: 1:1 real-time messaging (`Socket.IO`) with file/image sharing, read receipts, live unread badges in both top bar and sidebar, and toast notifications.
 - **Certificates**: automatically issued when course completion requirements are satisfied (unique ID + QR verification URL at `/verify-certificate/:code`).
@@ -467,7 +489,7 @@ If `origin` already exists, check it with `git remote -v` and just run `git push
 
 ## Development Tooling & Code0 Extension Checklist
 
-1. **Auth & Role-Based Access Review** (`BACKEND/skillswap-backend/middleware/authMiddleware.js`, `controllers/authController.js`)
+1. **Auth & Role-Based Access Review** (`BACKEND/skillsgit statuswap-backend/middleware/authMiddleware.js`, `controllers/authController.js`)
    - *How Code0 helped:* I used Code0 to trace how JWT expiry is handled, how suspended accounts are checked, and how the `requireRole` guards control access to protected routes.
    - *What I independently verified:* I sent a request to `/api/admin` with a learner token and confirmed that it was rejected with HTTP 403.
    - *Outcome:* Confirmed that role-based access enforcement works across routes.
@@ -495,11 +517,8 @@ If `origin` already exists, check it with `git remote -v` and just run `git push
 ---
 
 ## Key Security & Production Notes
+
 - `server.js` sets baseline security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`), `trust proxy`, CORS allow-listing, DB readiness `503` guard, and fails fast if `JWT_SECRET` is missing in production.
 - `errorMiddleware.js` hides stack traces when `NODE_ENV=production`.
 - Auth, AI problem generation, and code execution routes are rate-limited (`middleware/rateLimit.js`).
 - Hidden test cases and reference solutions are stripped server-side and never sent to learner browsers.
-=======
-# SKILL-SWAP---SKILL-EXCHANGE-PLATFORM
-SkillSwap is a skill exchange platform connecting learners and mentors, with role-based access, real-time chat, live WebRTC classrooms and auto-graded coding assignments.
->>>>>>> edbb61ffcff1a94700211474b064f89ddabfc535
